@@ -48,7 +48,7 @@ async def analyze_documents(input_data: dict) -> dict:
             activity.heartbeat(f"Parsing {doc_key}...")
             try:
                 result = await run_with_heartbeat(
-                    parse_document(path),
+                    parse_document(path, job_id=job_id) if job_id else parse_document(path),
                     message=f"Parsing {doc_key}...",
                 )
                 documents.append(f"## {doc_key}\n{result.text}")

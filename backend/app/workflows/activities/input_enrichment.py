@@ -52,6 +52,8 @@ async def enrich_input(input_data: dict) -> dict:
     """
     from app.services.document_parser import extract_text
     from app.services.linkedin_service import LinkedInService
+    from functools import partial
+    extract_document = partial(extract_text, job_id=input_data["job_id"]) if input_data.get("job_id") else extract_text
 
     extracted_urls: dict[str, set] = {"github": set(), "linkedin": set()}
     extraction_sources: dict[str, list] = {}
@@ -63,7 +65,7 @@ async def enrich_input(input_data: dict) -> dict:
         activity.heartbeat("Extracting URLs from resume...")
         try:
             text = await _with_heartbeat(
-                extract_text(input_data["resume_path"]),
+                extract_document(input_data["resume_path"]),
                 "Processing resume OCR...",
             )
             found = _extract_urls(text)
@@ -82,7 +84,7 @@ async def enrich_input(input_data: dict) -> dict:
         activity.heartbeat("Extracting URLs from portfolio...")
         try:
             text = await _with_heartbeat(
-                extract_text(input_data["portfolio_path"]),
+                extract_document(input_data["portfolio_path"]),
                 "Processing portfolio OCR...",
             )
             found = _extract_urls(text)
@@ -98,7 +100,7 @@ async def enrich_input(input_data: dict) -> dict:
         activity.heartbeat("Extracting URLs from cover letter...")
         try:
             text = await _with_heartbeat(
-                extract_text(input_data["cover_letter_path"]),
+                extract_document(input_data["cover_letter_path"]),
                 "Processing cover letter OCR...",
             )
             found = _extract_urls(text)

@@ -45,13 +45,13 @@ class ParseResult:
     parser_used: str = "unknown"
 
 
-async def extract_text(file_path: str) -> str:
+async def extract_text(file_path: str, *, job_id: str | None = None) -> str:
     """파일에서 텍스트 추출 (PDF/DOCX 지원)"""
-    result = await parse_document(file_path)
+    result = await parse_document(file_path, job_id=job_id) if job_id else await parse_document(file_path)
     return result.text
 
 
-async def parse_document(file_path: str) -> ParseResult:
+async def parse_document(file_path: str, *, job_id: str | None = None) -> ParseResult:
     """파일에서 구조화된 파싱 결과 반환
 
     Fallback 순서:
@@ -74,7 +74,7 @@ async def parse_document(file_path: str) -> ParseResult:
 
     # PDF 파일 처리
     if ext == ".pdf":
-        return await _parse_pdf(file_path)
+        return await _parse_pdf_cached(file_path, job_id)
 
     # DOCX 파일: python-docx
     if ext in (".docx", ".doc"):
@@ -101,6 +101,53 @@ async def parse_document(file_path: str) -> ParseResult:
         )
 
     raise ValueError(f"Unsupported file format: {ext}")
+
+
+async def _parse_pdf_cached(file_path: str, job_id: str | None) -> ParseResult:
+    """Reuse successful OCR within one job for one hour; outages bypass cache."""
+    import hashlib
+    import json
+    import uuid
+    from dataclasses import asdict
+    import redis.asyncio as aioredis
+    from app.core.config import settings
+
+    try:
+        scope = str(uuid.UUID(job_id)) if job_id else None
+    except (ValueError, TypeError, AttributeError):
+        scope = None
+    if not scope:
+        return await _parse_pdf(file_path)
+
+    def fingerprint():
+        digest = hashlib.sha256(f"ocr-v1:{OPENAI_VISION_MODEL}:{os.path.realpath(file_path)}".encode())
+        with open(file_path, "rb") as source:
+            for chunk in iter(lambda: source.read(1024 * 1024), b""):
+                digest.update(chunk)
+        return digest.hexdigest()
+
+    key = f"document_parse:{scope}:{await asyncio.to_thread(fingerprint)}"
+    def cache_client():
+        return aioredis.from_url(settings.REDIS_URL, socket_connect_timeout=1, socket_timeout=1)
+    try:
+        async with cache_client() as cache:
+            cached = await cache.get(key)
+        if cached:
+            result = ParseResult(**json.loads(cached))
+            if isinstance(result.text, str) and isinstance(result.metadata, dict) and isinstance(result.sections, list):
+                logger.info("Document OCR cache hit")
+                return result
+    except Exception as error:
+        logger.debug("Document OCR cache read bypassed: %s", type(error).__name__)
+
+    result = await _parse_pdf(file_path)
+    if result.metadata.get("ocr"):
+        try:
+            async with cache_client() as cache:
+                await cache.setex(key, 3600, json.dumps(asdict(result), ensure_ascii=False, separators=(",", ":")))
+        except Exception as error:
+            logger.debug("Document OCR cache write bypassed: %s", type(error).__name__)
+    return result
 
 
 async def _parse_pdf(file_path: str) -> ParseResult:
