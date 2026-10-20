@@ -346,13 +346,6 @@ class InterviewGenerationWorkflow:
                 and review.get("verdict") == "NEEDS_REVISION"
                 and revision_count < max_revisions
             ):
-                revision_count += 1
-                await self._update_status(
-                    JobStatus.REVIEWING,
-                    f"Phase 4: Revision {revision_count}/{max_revisions}",
-                    85 + revision_count,
-                )
-
                 # C: flagged 질문만 추출하여 revise에 전달 (토큰 절감)
                 flagged_indices: set[int] = set()
                 for qr in review.get("questions_to_revise", []):
@@ -372,6 +365,13 @@ class InterviewGenerationWorkflow:
                 # flagged 질문이 없으면 revision 불필요 — 루프 종료
                 if not flagged_indices:
                     break
+
+                revision_count += 1
+                await self._update_status(
+                    JobStatus.REVIEWING,
+                    f"Phase 4: Revision {revision_count}/{max_revisions}",
+                    85 + revision_count,
+                )
 
                 # flagged 질문만 추출 (원본 인덱스를 _original_idx로 보존)
                 flagged_questions = []

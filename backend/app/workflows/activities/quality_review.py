@@ -80,7 +80,13 @@ async def review_questions(questions: list[dict], output_language: str = "ko") -
             for qr in review_result.get("question_reviews", []):
                 if isinstance(qr, dict):
                     all_question_reviews.append(qr)
-                    if qr.get("issue"):
+                    evidence_score = qr.get("evidence_score")
+                    if (
+                        qr.get("verdict") in ("revise", "reject")
+                        or qr.get("issue")
+                        or (qr.get("issues") and qr.get("verdict") != "pass")
+                        or (isinstance(evidence_score, (int, float)) and evidence_score < 70)
+                    ):
                         questions_to_revise.append(qr)
             # 환각 위험 질문 검출
             for hr in review_result.get("hallucination_risks", []):
