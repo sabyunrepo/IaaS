@@ -477,7 +477,7 @@ class InterviewGenerationWorkflow:
                         linkedin_profile,
                         candidate_profile,
                     ],
-                    start_to_close_timeout=timedelta(minutes=5),
+                    start_to_close_timeout=timedelta(minutes=10),  # Radar and skill-table LLM calls run sequentially.
                     heartbeat_timeout=timedelta(seconds=120),
                     retry_policy=DEFAULT_RETRY,
                 ),
@@ -494,7 +494,7 @@ class InterviewGenerationWorkflow:
                         candidate_profile,
                         code_analysis_data,
                     ],
-                    start_to_close_timeout=timedelta(minutes=5),
+                    start_to_close_timeout=timedelta(minutes=10),  # Decision summary and interviewer tips run sequentially.
                     heartbeat_timeout=timedelta(seconds=120),
                     retry_policy=DEFAULT_RETRY,
                 ),
