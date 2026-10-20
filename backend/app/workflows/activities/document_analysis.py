@@ -98,6 +98,15 @@ async def analyze_documents(input_data: dict) -> dict:
     # LLM 호출 중 주기적 heartbeat 전송 (타임아웃 방지)
     profile = await run_llm_with_prompt_config_heartbeat(llm, prompt_config, interval=30.0)
 
+    # The extraction prompt groups skill names; consumers expect a flat list.
+    if isinstance(profile, dict) and isinstance(profile.get("skills"), dict):
+        grouped_skills = profile["skills"]
+        if set(grouped_skills).intersection({"languages", "frameworks", "tools", "soft_skills"}):
+            profile = {**profile, "skills": [
+                skill for group in grouped_skills.values() if isinstance(group, list)
+                for skill in group if isinstance(skill, str) and skill.strip()
+            ]}
+
     # 벡터 스토어에 프로필 저장 (job_id가 있을 경우)
     job_id = input_data.get("job_id")
     kg_entity_count = 0
