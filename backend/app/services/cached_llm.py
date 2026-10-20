@@ -454,7 +454,7 @@ class CachedLLMService:
         ms = self._model_settings(model, override_max_tokens, temperature=temperature, extra_body=extra_body)
         try:
             agent = get_llm_agent(output_type=result_type, model=model)
-            run_result = await asyncio.shield(agent.run(prompt, model_settings=ms))
+            run_result = await agent.run(prompt, model_settings=ms)
         except asyncio.CancelledError:
             logger.warning(f"LLM call cancelled for model {model}")
             raise
@@ -469,7 +469,7 @@ class CachedLLMService:
                 fallback_ms = self._model_settings(
                     fallback_model, override_max_tokens, temperature=temperature,
                 )
-                run_result = await asyncio.shield(agent.run(prompt, model_settings=fallback_ms))
+                run_result = await agent.run(prompt, model_settings=fallback_ms)
             else:
                 raise
 

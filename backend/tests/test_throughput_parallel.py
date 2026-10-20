@@ -61,3 +61,26 @@ class ConcurrentCleanupTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(ValueError,'synthetic failure'):
             await gather_with_cancel(fail(),other())
         self.assertTrue(closed.is_set())
+
+    async def test_provider_calls_are_cancelled_on_primary_and_fallback(self):
+        from app.services.cached_llm import CachedLLMService
+        from app.core.config import settings
+        for fallback in (False,True):
+            with self.subTest(fallback=fallback):
+                entered=asyncio.Event();closed=asyncio.Event()
+                async def slow(*args,**kwargs):
+                    entered.set()
+                    try:
+                        await asyncio.Event().wait()
+                    finally:
+                        closed.set()
+                agent=MagicMock();agent.run=AsyncMock(side_effect=slow)
+                first=MagicMock();first.run=AsyncMock(side_effect=RuntimeError('synthetic failure'))
+                agents=[first,agent] if fallback else [agent]
+                with patch('app.services.llm_config.get_llm_agent',side_effect=agents),patch.object(settings,'LLM_FALLBACK_MODEL','synthetic/fallback'):
+                    task=asyncio.create_task(CachedLLMService()._call_llm_with_fallback('synthetic','synthetic/primary',None))
+                    await asyncio.wait_for(entered.wait(),0.3)
+                    task.cancel()
+                    with self.assertRaises(asyncio.CancelledError):
+                        await task
+                    self.assertTrue(closed.is_set(),'Cancelled activities must stop their provider call')
