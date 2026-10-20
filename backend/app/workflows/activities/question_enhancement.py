@@ -49,7 +49,7 @@ async def _run_batched_enhancement(
         """질문 1개에 대한 LLM 호출 (세마포어로 동시성 제한, JIT-70: 실패 시 1회 재시도)"""
         async with semaphore:
             vars_ = {**(extra_vars or {})}
-            vars_["questions_json"] = json.dumps([question], ensure_ascii=False, default=str)
+            vars_["questions_json"] = json.dumps([question], ensure_ascii=False, separators=(",", ":"), default=str)
             prompt_config = await asyncio.to_thread(get_prompt_with_config, prompt_file, prompt_name, **vars_)
             result = await llm.run_with_prompt_config(prompt_config)
             validated = validate_llm_output(result, activity_name=f"{activity_name}_q{idx}")
