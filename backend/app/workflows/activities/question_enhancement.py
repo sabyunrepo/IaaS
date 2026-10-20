@@ -17,7 +17,8 @@ from app.workflows.utils import run_llm_with_prompt_config_heartbeat
 logger = logging.getLogger(__name__)
 
 # 병렬 처리 상수
-ENHANCEMENT_MAX_CONCURRENCY = 10  # 동시 LLM 호출 제한 (API rate limit 방지)
+# Four enhancement activities plus one guide stay below the account limit of 40.
+ENHANCEMENT_MAX_CONCURRENCY = 8
 
 
 async def _run_batched_enhancement(
