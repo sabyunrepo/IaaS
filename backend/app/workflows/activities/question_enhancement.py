@@ -49,7 +49,7 @@ async def _run_batched_enhancement(
         async with semaphore:
             vars_ = {**(extra_vars or {})}
             vars_["questions_json"] = json.dumps([question], ensure_ascii=False, default=str)
-            prompt_config = get_prompt_with_config(prompt_file, prompt_name, **vars_)
+            prompt_config = await asyncio.to_thread(get_prompt_with_config, prompt_file, prompt_name, **vars_)
             result = await llm.run_with_prompt_config(prompt_config)
             validated = validate_llm_output(result, activity_name=f"{activity_name}_q{idx}")
             if isinstance(validated, dict) and validated:
@@ -57,7 +57,7 @@ async def _run_batched_enhancement(
 
             # JIT-70: JSON 파싱 실패 시 1회 재시도
             logger.warning(f"{activity_name}_q{idx}: empty result, retrying once")
-            prompt_config = get_prompt_with_config(prompt_file, prompt_name, **vars_)
+            prompt_config = await asyncio.to_thread(get_prompt_with_config, prompt_file, prompt_name, **vars_)
             result = await llm.run_with_prompt_config(prompt_config)
             validated = validate_llm_output(result, activity_name=f"{activity_name}_q{idx}_retry")
             return validated if isinstance(validated, dict) else {}
@@ -322,7 +322,7 @@ async def generate_decision_guide(analysis: dict, enriched_input: dict) -> dict:
     categories = ["role_fit", "technical_depth", "execution_ownership", "communication", "risk_flags"]
     category_summary = json.dumps(categories, ensure_ascii=False)
 
-    prompt_config = get_prompt_with_config(
+    prompt_config = await asyncio.to_thread(get_prompt_with_config,
         "question_enhancement.yaml", "generate_decision_guide",
         output_language=output_language,
         experience_level=experience_level,
@@ -382,7 +382,7 @@ async def revise_questions(
     logger.info(f"revise_questions: {len(flagged_questions)}/{len(all_questions)} flagged questions to revise")
 
     # flagged 질문만 LLM에 전달 (토큰 ~84K → ~5-20K)
-    prompt_config = get_prompt_with_config(
+    prompt_config = await asyncio.to_thread(get_prompt_with_config,
         "question_enhancement.yaml", "revise_questions",
         output_language=output_language,
         questions_json=json.dumps(flagged_questions, ensure_ascii=False, default=str),

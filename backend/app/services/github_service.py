@@ -19,7 +19,7 @@ class GitHubService:
 
     def _get_github(self):
         from github import Github
-        return Github(self.token) if self.token else Github()
+        return Github(self.token, timeout=10, retry=0) if self.token else Github(timeout=10, retry=0)
 
     def _parse_repo_path(self, url: str) -> str | None:
         """GitHub URL에서 owner/repo 추출"""
@@ -29,6 +29,10 @@ class GitHubService:
         return None
 
     async def get_repo_info(self, url: str) -> dict:
+        # https://docs.python.org/3.11/library/asyncio-task.html#asyncio.to_thread
+        return await asyncio.to_thread(self._get_repo_info_sync, url)
+
+    def _get_repo_info_sync(self, url: str) -> dict:
         """레포 기본 정보 조회"""
         path = self._parse_repo_path(url)
         if not path:
@@ -54,6 +58,10 @@ class GitHubService:
             return {"url": url, "error": str(e)}
 
     async def get_repo_languages(self, url: str) -> dict[str, int]:
+        # Keep synchronous PyGithub I/O off the Temporal activity event loop.
+        return await asyncio.to_thread(self._get_repo_languages_sync, url)
+
+    def _get_repo_languages_sync(self, url: str) -> dict[str, int]:
         """레포 언어 비율 조회 (bytes)"""
         path = self._parse_repo_path(url)
         if not path:
@@ -93,15 +101,18 @@ class GitHubService:
 
         # 먼저 PyGithub 시도
         try:
-            g = self._get_github()
-            user = g.get_user(username)
-            repos = []
-            for repo in user.get_repos(sort="pushed"):
-                if not repo.fork:
-                    repos.append(repo.html_url)
-                if len(repos) >= max_repos:
-                    break
-            return repos
+            def fetch_from_github():
+                g = self._get_github()
+                user = g.get_user(username)
+                repos = []
+                for repo in user.get_repos(sort="pushed"):
+                    if not repo.fork:
+                        repos.append(repo.html_url)
+                    if len(repos) >= max_repos:
+                        break
+                return repos
+
+            return await asyncio.to_thread(fetch_from_github)
         except Exception as e:
             logger.warning(f"PyGithub failed for user repos {username}: {e}, trying unauthenticated...")
 
@@ -292,27 +303,30 @@ class GitHubService:
 
         # 먼저 인증된 PyGithub 시도
         try:
-            g = self._get_github()
-            try:
-                user = g.get_user(username)
-                return {
-                    "username": username,
-                    "type": user.type,  # "User" or "Organization"
-                    "name": user.name,
-                    "avatar_url": user.avatar_url,
-                    "bio": user.bio if hasattr(user, 'bio') else None,
-                    "company": user.company if hasattr(user, 'company') else None,
-                    "error": None,
-                }
-            except Exception:
-                org = g.get_organization(username)
-                return {
-                    "username": username,
-                    "type": "Organization",
-                    "name": org.name,
-                    "avatar_url": org.avatar_url,
-                    "error": None,
-                }
+            def fetch_from_github():
+                g = self._get_github()
+                try:
+                    user = g.get_user(username)
+                    return {
+                        "username": username,
+                        "type": user.type,  # "User" or "Organization"
+                        "name": user.name,
+                        "avatar_url": user.avatar_url,
+                        "bio": user.bio if hasattr(user, 'bio') else None,
+                        "company": user.company if hasattr(user, 'company') else None,
+                        "error": None,
+                    }
+                except Exception:
+                    org = g.get_organization(username)
+                    return {
+                        "username": username,
+                        "type": "Organization",
+                        "name": org.name,
+                        "avatar_url": org.avatar_url,
+                        "error": None,
+                    }
+
+            return await asyncio.to_thread(fetch_from_github)
         except Exception as e:
             logger.warning(f"PyGithub failed for {username}: {e}, trying unauthenticated...")
 
@@ -370,19 +384,22 @@ class GitHubService:
 
         # 먼저 PyGithub 시도
         try:
-            g = self._get_github()
-            repo = g.get_repo(path)
-            contributors = []
+            def fetch_from_github():
+                g = self._get_github()
+                repo = g.get_repo(path)
+                contributors = []
 
-            for contrib in repo.get_contributors()[:limit]:
-                contributors.append({
-                    "username": contrib.login,
-                    "contributions": contrib.contributions,
-                    "type": contrib.type,
-                    "avatar_url": contrib.avatar_url,
-                })
+                for contrib in repo.get_contributors()[:limit]:
+                    contributors.append({
+                        "username": contrib.login,
+                        "contributions": contrib.contributions,
+                        "type": contrib.type,
+                        "avatar_url": contrib.avatar_url,
+                    })
 
-            return contributors
+                return contributors
+
+            return await asyncio.to_thread(fetch_from_github)
         except Exception as e:
             logger.warning(f"PyGithub failed for contributors {url}: {e}, trying unauthenticated...")
 
@@ -622,9 +639,9 @@ class GitHubService:
 
             # GitHub 프로필에서 display name 조회
             try:
-                g = self._get_github()
-                user = g.get_user(username)
-                display_name = user.name
+                display_name = await asyncio.to_thread(
+                    lambda: self._get_github().get_user(username).name
+                )
             except Exception:
                 # Fallback: 인증 없이 조회
                 try:

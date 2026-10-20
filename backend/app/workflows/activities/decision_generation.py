@@ -2,6 +2,7 @@
 backend/app/workflows/activities/decision_generation.py
 Decision Support 생성 Activity (LLM 강화 + 규칙 기반 fallback)
 """
+import asyncio
 import json
 import logging
 from typing import Any
@@ -104,7 +105,7 @@ async def _llm_generate_decision_summary(
         if candidate_profile and candidate_profile.get("volunteer_summary"):
             candidate_profile_data["volunteer_summary"] = candidate_profile["volunteer_summary"]
 
-        prompt_config = get_prompt_with_config(
+        prompt_config = await asyncio.to_thread(get_prompt_with_config,
             "v2_generation.yaml", "decision_summary",
             jd_analysis=json.dumps({
                 "job_title": jd_analysis.get("job_title", ""),
@@ -245,7 +246,7 @@ async def _llm_generate_interviewer_tips(
             if candidate_profile.get("volunteer_summary"):
                 candidate_profile_data["volunteer_summary"] = candidate_profile["volunteer_summary"]
 
-        prompt_config = get_prompt_with_config(
+        prompt_config = await asyncio.to_thread(get_prompt_with_config,
             "v2_generation.yaml", "interviewer_tips",
             questions=json.dumps(question_summary, ensure_ascii=False, default=str),
             candidate_profile=json.dumps(candidate_profile_data, ensure_ascii=False, default=str),

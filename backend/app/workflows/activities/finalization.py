@@ -2,6 +2,7 @@
 backend/app/workflows/activities/finalization.py
 최종화 Activity — 면접 스크립트 조립 및 저장
 """
+import asyncio
 import json
 import logging
 from datetime import datetime, timezone
@@ -452,7 +453,7 @@ async def finalize_output(
     if code_truncated:
         logger.warning(f"code_analysis truncated for summary: {len(code_json)} → {MAX_ANALYSIS_CHARS} chars")
 
-    summary_config = get_prompt_with_config(
+    summary_config = await asyncio.to_thread(get_prompt_with_config,
         "finalization.yaml", "candidate_summary",
         document_analysis=doc_json[:MAX_ANALYSIS_CHARS],
         code_analysis=code_json[:MAX_ANALYSIS_CHARS],
@@ -464,7 +465,7 @@ async def finalize_output(
 
     # 3. 면접관 가이드
     activity.heartbeat("Generating interviewer guide...")
-    guide_config = get_prompt_with_config(
+    guide_config = await asyncio.to_thread(get_prompt_with_config,
         "finalization.yaml", "interviewer_guide",
         experience_level=raw_input.get("experience_level", "Mid"),
         total_questions=len(questions),

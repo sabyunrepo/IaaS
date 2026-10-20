@@ -2,6 +2,7 @@
 backend/app/workflows/activities/quality_review.py
 품질 검토 Activity
 """
+import asyncio
 import logging
 
 from temporalio import activity
@@ -68,7 +69,7 @@ async def review_questions(questions: list[dict], output_language: str = "ko") -
         question_texts = [q.get("question_text", "") for q in questions[:25]]
         from app.prompts import get_prompt_with_config
         formatted_questions = "\n".join(f"{i+1}. {t}" for i, t in enumerate(question_texts))
-        prompt_config = get_prompt_with_config("quality_review.yaml", "review", questions=formatted_questions, output_language=output_language)
+        prompt_config = await asyncio.to_thread(get_prompt_with_config, "quality_review.yaml", "review", questions=formatted_questions, output_language=output_language)
         # LLM 호출 중 주기적 heartbeat 전송 (타임아웃 방지)
         review_result = await run_llm_with_prompt_config_heartbeat(llm, prompt_config, interval=30.0)
         if isinstance(review_result, dict):

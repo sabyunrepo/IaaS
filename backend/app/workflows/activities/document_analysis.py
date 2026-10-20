@@ -2,6 +2,7 @@
 backend/app/workflows/activities/document_analysis.py
 문서 분석 Activity (이력서/포트폴리오/커버레터)
 """
+import asyncio
 from temporalio import activity
 
 from app.core.observability import observe_activity
@@ -23,7 +24,7 @@ async def analyze_documents(input_data: dict) -> dict:
     """
     from app.services.document_parser import parse_document
     from app.services.cached_llm import CachedLLMService
-    from app.workflows.utils import run_llm_with_prompt_config_heartbeat
+    from app.workflows.utils import run_llm_with_prompt_config_heartbeat, run_with_heartbeat
 
     # Initialize activity logger
     job_id = input_data.get("job_id")
@@ -46,7 +47,10 @@ async def analyze_documents(input_data: dict) -> dict:
         if path:
             activity.heartbeat(f"Parsing {doc_key}...")
             try:
-                result = await parse_document(path)
+                result = await run_with_heartbeat(
+                    parse_document(path),
+                    message=f"Parsing {doc_key}...",
+                )
                 documents.append(f"## {doc_key}\n{result.text}")
                 parse_results.append({
                     "key": doc_key,
@@ -86,7 +90,11 @@ async def analyze_documents(input_data: dict) -> dict:
 
     from app.prompts import get_prompt_with_config
     output_language = input_data.get("language_config", {}).get("output_language", "ko")
-    prompt_config = get_prompt_with_config("document_analysis.yaml", "extract_profile", documents="\n---\n".join(documents), output_language=output_language)
+    prompt_config = await asyncio.to_thread(
+        get_prompt_with_config,
+        "document_analysis.yaml", "extract_profile",
+        documents="\n---\n".join(documents), output_language=output_language,
+    )
     # LLM 호출 중 주기적 heartbeat 전송 (타임아웃 방지)
     profile = await run_llm_with_prompt_config_heartbeat(llm, prompt_config, interval=30.0)
 

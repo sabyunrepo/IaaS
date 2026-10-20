@@ -71,11 +71,14 @@ async def analyze_code(
             "target_languages": jd_tech_stack,
         })
 
-    target_repos = await github.select_relevant_repos(
-        github_urls=github_urls,
-        target_languages=jd_tech_stack,
-        min_language_ratio=0.2,
-        jd_text=jd_text,
+    target_repos = await run_with_heartbeat(
+        github.select_relevant_repos(
+            github_urls=github_urls,
+            target_languages=jd_tech_stack,
+            min_language_ratio=0.2,
+            jd_text=jd_text,
+        ),
+        message="Phase 1: Filtering repos by JD tech stack...",
     )
 
     if not target_repos:

@@ -8,6 +8,7 @@ UnifiedCandidateProfile로 통합.
 SkillNormalizer로 스킬 정규화 + 중복 제거 + implies 관계 추적.
 추천서/봉사활동 LLM 서머리 생성 (JIT-48).
 """
+import asyncio
 import logging
 from datetime import datetime
 
@@ -33,7 +34,7 @@ async def _summarize_recommendations(
         from app.prompts import get_prompt_with_config
         from app.services.cached_llm import CachedLLMService
 
-        prompt_config = get_prompt_with_config(
+        prompt_config = await asyncio.to_thread(get_prompt_with_config,
             "linkedin_summary.yaml", "recommendations_summary",
             recommendations=rec_text,
             output_language=output_language,
@@ -63,7 +64,7 @@ async def _summarize_volunteer(
         from app.prompts import get_prompt_with_config
         from app.services.cached_llm import CachedLLMService
 
-        prompt_config = get_prompt_with_config(
+        prompt_config = await asyncio.to_thread(get_prompt_with_config,
             "linkedin_summary.yaml", "volunteer_summary",
             volunteer_activities=vol_text,
             output_language=output_language,

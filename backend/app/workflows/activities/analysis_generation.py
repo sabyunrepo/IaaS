@@ -2,6 +2,7 @@
 backend/app/workflows/activities/analysis_generation.py
 Deep Analysis 생성 Activity (LLM 강화 + 규칙 기반 fallback)
 """
+import asyncio
 import json
 import logging
 from typing import Any
@@ -143,7 +144,7 @@ async def _llm_calculate_radar_scores(
             "key_requirements": [r.get("skill", "") for r in jd_analysis.get("requirements", [])[:5]],
         }, ensure_ascii=False, default=str)
 
-        prompt_config = get_prompt_with_config(
+        prompt_config = await asyncio.to_thread(get_prompt_with_config,
             "v2_generation.yaml", "radar_analysis",
             jd_analysis=jd_summary,
             code_analysis_summary=code_summary,
@@ -357,7 +358,7 @@ async def _llm_build_skill_table(
                 ensure_ascii=False,
             )
 
-        prompt_config = get_prompt_with_config(
+        prompt_config = await asyncio.to_thread(get_prompt_with_config,
             "v2_generation.yaml", "skill_matching",
             jd_requirements=jd_text,
             candidate_skills=candidate_text,

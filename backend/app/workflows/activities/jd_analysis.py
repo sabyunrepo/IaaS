@@ -2,6 +2,7 @@
 backend/app/workflows/activities/jd_analysis.py
 채용공고(JD) 분석 Activity
 """
+import asyncio
 from temporalio import activity
 
 from app.core.observability import observe_activity
@@ -43,7 +44,7 @@ async def analyze_jd(jd_text: str, job_id: str | None = None, output_language: s
         if alog:
             await alog.progress("Translating JD text", {"target_language": output_language})
         try:
-            translate_config = get_prompt_with_config(
+            translate_config = await asyncio.to_thread(get_prompt_with_config,
                 "jd_analysis.yaml", "translate",
                 jd_text=jd_text,
                 target_language=output_language,
@@ -60,7 +61,7 @@ async def analyze_jd(jd_text: str, job_id: str | None = None, output_language: s
             translated_jd = jd_text
 
     # 번역본으로 분석 진행
-    prompt_config = get_prompt_with_config(
+    prompt_config = await asyncio.to_thread(get_prompt_with_config,
         "jd_analysis.yaml", "analyze",
         jd_text=translated_jd,
         output_language=output_language,
