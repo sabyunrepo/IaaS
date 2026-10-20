@@ -419,7 +419,7 @@ class InterviewGenerationWorkflow:
             final_script = await workflow.execute_activity(
                 finalize_output,
                 args=[questions, analysis, enriched],
-                start_to_close_timeout=timedelta(minutes=5),
+                start_to_close_timeout=timedelta(minutes=10),  # Summary and guide LLM calls run sequentially.
                 heartbeat_timeout=timedelta(seconds=60),
                 retry_policy=LLM_RETRY,
             )
