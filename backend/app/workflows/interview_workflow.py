@@ -332,7 +332,7 @@ class InterviewGenerationWorkflow:
             # 4a. 품질 검토
             review = await workflow.execute_activity(
                 review_questions,
-                args=[questions, output_language],
+                args=[questions, output_language, analysis],
                 start_to_close_timeout=timedelta(minutes=7),  # 20개 질문 일괄 검토, Kimi K2 대비
                 heartbeat_timeout=timedelta(seconds=120),
                 retry_policy=LLM_RETRY,
@@ -341,11 +341,20 @@ class InterviewGenerationWorkflow:
             # 4a-1. Revision loop (최대 1회, flagged 질문만 revise)
             revision_count = 0
             max_revisions = 1
+            accurate_revision_count = workflow.patched("actual-revision-count-v1")
             while (
                 isinstance(review, dict)
                 and review.get("verdict") == "NEEDS_REVISION"
                 and revision_count < max_revisions
             ):
+                # Preserve the status activity recorded by pre-fix workflow histories.
+                if not accurate_revision_count:
+                    revision_count += 1
+                    await self._update_status(
+                        JobStatus.REVIEWING,
+                        f"Phase 4: Revision {revision_count}/{max_revisions}",
+                        85 + revision_count,
+                    )
                 # C: flagged 질문만 추출하여 revise에 전달 (토큰 절감)
                 flagged_indices: set[int] = set()
                 for qr in review.get("questions_to_revise", []):
@@ -366,12 +375,13 @@ class InterviewGenerationWorkflow:
                 if not flagged_indices:
                     break
 
-                revision_count += 1
-                await self._update_status(
-                    JobStatus.REVIEWING,
-                    f"Phase 4: Revision {revision_count}/{max_revisions}",
-                    85 + revision_count,
-                )
+                if accurate_revision_count:
+                    revision_count += 1
+                    await self._update_status(
+                        JobStatus.REVIEWING,
+                        f"Phase 4: Revision {revision_count}/{max_revisions}",
+                        85 + revision_count,
+                    )
 
                 # flagged 질문만 추출 (원본 인덱스를 _original_idx로 보존)
                 flagged_questions = []
@@ -390,7 +400,7 @@ class InterviewGenerationWorkflow:
                 )
                 review = await workflow.execute_activity(
                     review_questions,
-                    args=[questions, output_language],
+                    args=[questions, output_language, analysis],
                     start_to_close_timeout=timedelta(minutes=7),
                     heartbeat_timeout=timedelta(seconds=120),
                     retry_policy=LLM_RETRY,

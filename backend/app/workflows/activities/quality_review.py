@@ -3,6 +3,7 @@ backend/app/workflows/activities/quality_review.py
 품질 검토 Activity
 """
 import asyncio
+import json
 import logging
 
 from temporalio import activity
@@ -14,7 +15,7 @@ logger = logging.getLogger(__name__)
 
 @activity.defn
 @observe_activity(name="review_questions", phase="quality_review")
-async def review_questions(questions: list[dict], output_language: str = "ko") -> dict:
+async def review_questions(questions: list[dict], output_language: str = "ko", analysis: dict | None = None) -> dict:
     """
     질문 품질 검토
 
@@ -66,9 +67,39 @@ async def review_questions(questions: list[dict], output_language: str = "ko") -
     # 3. LLM 기반 중복/품질 검토
     all_question_reviews: list[dict] = []
     if len(questions) > 0:
-        question_texts = [q.get("question_text", "") for q in questions[:25]]
         from app.prompts import get_prompt_with_config
-        formatted_questions = "\n".join(f"{i+1}. {t}" for i, t in enumerate(question_texts))
+        question_fields = ("question_text", "category", "difficulty", "source", "evidence_summary", "context_bridge", "skills_assessed", "code_reference")
+        profile = ((analysis or {}).get("document_analysis") or {}).get("profile") or {}
+        profile_fields = ("skills", "experience_years", "work_history", "projects", "education", "summary")
+        evidence = {
+            "profile": {key: profile[key] for key in profile_fields if key in profile},
+            "repositories": [],
+            "context_is_partial": True,
+        }
+        for repo in (((analysis or {}).get("code_analysis") or {}).get("repositories") or [])[:10]:
+            if not isinstance(repo, dict):
+                continue
+            notables = []
+            for item in (repo.get("notable_implementations") or [])[:3]:
+                if not isinstance(item, dict):
+                    continue
+                fact = {key: item[key] for key in ("title", "description", "file_path", "line_start", "line_end") if key in item}
+                snippet = item.get("code_snippet")
+                if isinstance(snippet, str):
+                    fact["code_snippet"] = snippet[:1200]
+                    fact["snippet_truncated"] = len(snippet) > 1200
+                notables.append(fact)
+            repo_analysis = repo.get("analysis")
+            evidence["repositories"].append({
+                "repo_name": repo.get("repo_name"),
+                "tech_stack": repo_analysis.get("tech_stack", []) if isinstance(repo_analysis, dict) else [],
+                "notable_implementations": notables,
+            })
+        formatted_questions = json.dumps({
+            "index_convention": "question_index is zero-based; assess against source_evidence, not assumptions in the question",
+            "questions": [{"question_index": index, **{key: question[key] for key in question_fields if key in question}} for index, question in enumerate(questions[:25])],
+            "source_evidence": evidence,
+        }, ensure_ascii=False, separators=(",", ":"), default=str)
         prompt_config = await asyncio.to_thread(get_prompt_with_config, "quality_review.yaml", "review", questions=formatted_questions, output_language=output_language)
         # LLM 호출 중 주기적 heartbeat 전송 (타임아웃 방지)
         review_result = await run_llm_with_prompt_config_heartbeat(llm, prompt_config, interval=30.0)
