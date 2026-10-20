@@ -432,7 +432,7 @@ class CachedLLMService:
             return
         try:
             redis = await self._get_redis()
-            await redis.setex(key, self.ttl, json.dumps(data, default=str))
+            await redis.setex(key, self.ttl, json.dumps(data, ensure_ascii=False, separators=(",", ":"), default=str))
         except Exception as e:
             logger.warning(f"Redis cache write failed: {e}")
 
