@@ -51,6 +51,21 @@ class CodeAnalyzer:
         file_types: list[str] | None = None,
         extract_diff: bool = True,  # diff 기반 추출 (기본값)
     ) -> dict:
+        """Run synchronous Git traversal without blocking activity heartbeats."""
+        return await asyncio.to_thread(
+            self._analyze_with_pydriller_sync,
+            repo_url, job_id, author, since_years, file_types, extract_diff,
+        )
+
+    def _analyze_with_pydriller_sync(
+        self,
+        repo_url: str,
+        job_id: str,
+        author: str | list[str] | None = None,
+        since_years: int | None = None,
+        file_types: list[str] | None = None,
+        extract_diff: bool = True,  # diff 기반 추출 (기본값)
+    ) -> dict:
         """
         PyDriller로 레포 분석 (clone → 커밋 순회 → 메트릭 추출)
 

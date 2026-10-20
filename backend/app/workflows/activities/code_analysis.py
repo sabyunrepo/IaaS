@@ -840,7 +840,8 @@ async def _analyze_single_repo_impl(
                     "phase": "2.1",
                     "reason": "PyDriller returned 0 files",
                 })
-            clone_files = analyzer.read_source_files_from_clone(
+            clone_files = await asyncio.to_thread(
+                analyzer.read_source_files_from_clone,
                 clone_dir=clone_dir,
                 file_types=file_types,
                 max_files=30,
@@ -921,7 +922,8 @@ async def _analyze_single_repo_impl(
                 })
 
             file_types = _jd_to_file_types(jd_tech_stack)
-            all_chunks = analyzer.analyze_directory(
+            all_chunks = await asyncio.to_thread(
+                analyzer.analyze_directory,
                 clone_dir=clone_dir,
                 file_types=file_types,
                 max_files=50,

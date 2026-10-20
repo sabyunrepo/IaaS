@@ -19,6 +19,20 @@ class EventLoopRegressionTests(unittest.IsolatedAsyncioTestCase):
         self.assertGreaterEqual(ticks, 4, 'Synchronous network I/O blocked other activities and heartbeats')
         return result
 
+    async def test_commit_traversal_allows_other_activities_to_run(self):
+        from app.services.code_analyzer import CodeAnalyzer
+
+        def slow_traversal():
+            time.sleep(0.12)
+            return iter([])
+
+        with patch('pydriller.Repository') as repository:
+            repository.return_value.traverse_commits.side_effect = slow_traversal
+            result = await self.assert_loop_remains_responsive(CodeAnalyzer().analyze_with_pydriller(
+                'https://github.com/owner/repo', job_id='heartbeat-regression'
+            ))
+        self.assertEqual(result['stats']['total_commits'], 0)
+
     async def test_github_network_calls_allow_other_activities_to_run(self):
         from app.services.github_service import GitHubService
         for method, args in [
