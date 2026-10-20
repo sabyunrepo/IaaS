@@ -465,7 +465,11 @@ class CachedLLMService:
                 if trace_meta:
                     self._log_fallback_event(model, fallback_model, trace_meta)
                 agent = get_llm_agent(output_type=result_type, model=fallback_model)
-                run_result = await asyncio.shield(agent.run(prompt, model_settings=ms))
+                # Provider-specific primary options must not leak into the fallback.
+                fallback_ms = self._model_settings(
+                    fallback_model, override_max_tokens, temperature=temperature,
+                )
+                run_result = await asyncio.shield(agent.run(prompt, model_settings=fallback_ms))
             else:
                 raise
 
