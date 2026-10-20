@@ -24,8 +24,8 @@ T = TypeVar('T', bound=BaseModel)
 # Activity별 최적 LLM 모델 설정 (Langfuse upload_prompts_to_langfuse.py와 동기화)
 # =============================================================================
 # 모델 선택 기준:
-# - 전체 Activity: Kimi K2.5 (256K context, $0.23/$3.00 per 1M USD)
-# - 코드 분석: Kimi K2.5 (enhanced agentic coding + 멀티모달)
+# - 전체 Activity: Kimi K2.6 (256K context, $0.95/$4.00 per 1M USD)
+# - 코드 분석: Kimi K2.6 (agentic coding + 멀티모달)
 # - JD 분석: GPT-6 Luna (구조화 추출, $0.10/$0.50 per 1M USD, <=272K input)
 # - Fallback: GLM-4.5-flash 무료 모델 (settings.LLM_FALLBACK_MODEL)
 # =============================================================================
@@ -45,8 +45,9 @@ GLM_CODER_MODEL = "zai/glm-4.7"  # 코드 분석용 플래그십
 # 중국어+영어 최적화, 코드 분석/문서 이해에 강점
 KIMI_K2_MODEL = "moonshot/kimi-k2-0905-preview"  # K2: 256K, MoE 1T(32B active)
 KIMI_K2_5_MODEL = "moonshot/kimi-k2.5"  # K2.5: 256K, 멀티모달, Agent Swarm
-KIMI_CHAT_MODEL = KIMI_K2_5_MODEL  # 전체 Activity 기본 — K2.5 업그레이드
-KIMI_CODER_MODEL = KIMI_K2_5_MODEL  # 코드 분석 — K2.5 멀티모달 + agentic coding
+KIMI_K2_6_MODEL = "moonshot/kimi-k2.6"  # 256K, $0.95/$4.00 per 1M USD
+KIMI_CHAT_MODEL = KIMI_K2_6_MODEL
+KIMI_CODER_MODEL = KIMI_K2_6_MODEL
 
 # OpenAI 모델
 # GPT-6 Luna: 1.05M context, $0.10/$0.50 per 1M USD (<=272K input).
@@ -60,9 +61,9 @@ GPT_LUNA_MODEL = "openai:gpt-6-luna"
 CODE_ANALYSIS_GLM_MODEL = GLM_CODER_MODEL
 
 # =============================================================================
-# Kimi K2.5 Thinking Mode 정책
+# Kimi K2.6 Thinking Mode 정책
 # =============================================================================
-# Kimi K2.5는 기본적으로 thinking=enabled. 느리고 비싸기 때문에 기본은 OFF로
+# Kimi K2.6은 기본적으로 thinking=enabled. 느리고 비싸기 때문에 기본은 OFF로
 # 강제하고, 종합분석·최종 검토·최종 결과물 단계만 ON.
 #
 # 우선순위 (cached_llm.py:resolve_kimi_thinking 참조):
