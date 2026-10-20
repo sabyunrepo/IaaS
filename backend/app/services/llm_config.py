@@ -26,7 +26,7 @@ T = TypeVar('T', bound=BaseModel)
 # 모델 선택 기준:
 # - 전체 Activity: Kimi K2.5 (256K context, $0.23/$3.00 per 1M USD)
 # - 코드 분석: Kimi K2.5 (enhanced agentic coding + 멀티모달)
-# - JD 분석: GPT-4.1 mini (저컨텍스트 구조화 추출, $0.40/$1.60 per 1M USD)
+# - JD 분석: GPT-6 Luna (구조화 추출, $0.10/$0.50 per 1M USD, <=272K input)
 # - Fallback: GLM-4.5-flash 무료 모델 (settings.LLM_FALLBACK_MODEL)
 # =============================================================================
 
@@ -49,11 +49,12 @@ KIMI_CHAT_MODEL = KIMI_K2_5_MODEL  # 전체 Activity 기본 — K2.5 업그레�
 KIMI_CODER_MODEL = KIMI_K2_5_MODEL  # 코드 분석 — K2.5 멀티모달 + agentic coding
 
 # OpenAI 모델
-# GPT-4.1 mini: 1M context, $0.40/$1.60 per 1M USD — 저컨텍스트 구조화 작업에 최적
+# GPT-6 Luna: 1.05M context, $0.10/$0.50 per 1M USD (<=272K input).
+# Chat Completions의 구조화 출력 도구 호출은 reasoning_effort="none" 필요.
 # NOTE: pydantic-ai v1.x는 네이티브 OpenAI 모델에 'openai:' (콜론) 식별자를 요구함.
 #       'openai/' (슬래시)를 주면 pydantic-ai가 UserError: Unknown model 로 거부하고
 #       analyze_jd 가 즉시 실패 → 폴백으로 넘어가게 되어 프로덕션에서 근본 장애 원인이 됨.
-GPT_41_MINI_MODEL = "openai:gpt-4.1-mini"
+GPT_LUNA_MODEL = "openai:gpt-6-luna"
 
 # Legacy alias (backward compatibility)
 CODE_ANALYSIS_GLM_MODEL = GLM_CODER_MODEL
@@ -155,7 +156,7 @@ ACTIVITY_MODEL_CONFIG: dict[str, str] = {
     # Phase 2: Analysis - Kimi K2.5 (256K context, 멀티모달, 문서/코드 분석 강점)
     "analyze_documents": KIMI_CHAT_MODEL,
     "analyze_code": KIMI_CODER_MODEL,
-    "analyze_jd": GPT_41_MINI_MODEL,  # JD 분석: 저컨텍스트 구조화 추출, GPT-4.1 mini 최적
+    "analyze_jd": GPT_LUNA_MODEL,  # JD 구조화 추출: Luna, reasoning=none
 
     # Phase 2: HYBRID 3-Stage 코드 분석 (Kimi Coder 모델)
     "code_overview_analysis": KIMI_CODER_MODEL,      # Stage 1: Overview Agent
@@ -335,6 +336,10 @@ def get_llm_agent(
         kwargs["output_type"] = output_type
     if system_prompt:
         kwargs["system_prompt"] = system_prompt
+
+    if model_name == GPT_LUNA_MODEL:
+        # Preserve the non-reasoning extraction role and Chat Completions tool support.
+        kwargs["model_settings"] = {"openai_reasoning_effort": "none"}
 
     return Agent(**kwargs)
 

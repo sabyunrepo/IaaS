@@ -1,7 +1,7 @@
 """
 backend/app/services/document_parser.py
 PDF/DOCX 텍스트 추출
-- OpenAI GPT-4.1 mini vision (primary, 고품질 OCR + 구조화 추출)
+- OpenAI GPT-6 Luna vision (primary, 고품질 OCR + 구조화 추출)
 - pymupdf4llm (fallback, 무료 텍스트 기반 PDF)
 - Docling (DOCX 처리)
 """
@@ -11,7 +11,10 @@ import logging
 import os
 from dataclasses import dataclass, field
 
+from app.services.llm_config import GPT_LUNA_MODEL
+
 logger = logging.getLogger(__name__)
+OPENAI_VISION_MODEL = GPT_LUNA_MODEL.split(":", 1)[1]
 
 # OpenAI vision rate limiter (conservative 5 concurrent)
 _openai_vision_semaphore: asyncio.Semaphore | None = None
@@ -52,7 +55,7 @@ async def parse_document(file_path: str) -> ParseResult:
     """파일에서 구조화된 파싱 결과 반환
 
     Fallback 순서:
-    1. OpenAI GPT-4.1 mini vision (고품질 OCR + 구조화 추출)
+    1. OpenAI GPT-6 Luna vision (고품질 OCR + 구조화 추출)
     2. pymupdf4llm (무료 fallback, 텍스트 기반 PDF)
     3. Docling (DOCX 전용)
     """
@@ -103,12 +106,12 @@ async def parse_document(file_path: str) -> ParseResult:
 async def _parse_pdf(file_path: str) -> ParseResult:
     """PDF 파일 파싱
 
-    1차: OpenAI GPT-4.1 mini vision (고품질 OCR + 구조화 추출)
+    1차: OpenAI GPT-6 Luna vision (고품질 OCR + 구조화 추출)
     2차: pymupdf4llm (무료 fallback)
     """
     from app.core.config import settings
 
-    # Step 1: OpenAI GPT-4.1 mini vision (primary)
+    # Step 1: OpenAI GPT-6 Luna vision (primary)
     if settings.OPENAI_API_KEY:
         try:
             text = await _extract_with_openai_vision(file_path)
@@ -119,7 +122,7 @@ async def _parse_pdf(file_path: str) -> ParseResult:
                 text=text,
                 metadata={"source": file_path, "format": ".pdf", "ocr": True},
                 sections=_extract_sections(text),
-                parser_used="openai-gpt-4.1-mini",
+                parser_used=f"openai-{OPENAI_VISION_MODEL}",
             )
         except Exception as e:
             logger.warning(
@@ -150,11 +153,11 @@ async def _parse_pdf(file_path: str) -> ParseResult:
 
 
 async def _extract_with_openai_vision(file_path: str) -> str:
-    """OpenAI GPT-4.1 mini vision으로 PDF OCR 텍스트 추출
+    """OpenAI GPT-6 Luna vision으로 PDF OCR 텍스트 추출
 
-    PDF 페이지를 이미지로 변환 → GPT-4.1 mini vision API로 텍스트 추출
-    - 비용: $0.40/$1.60 per 1M tokens (이미지 토큰 포함)
-    - 이력서 1장 기준: ~$0.01 이하
+    PDF 페이지를 이미지로 변환 → GPT-6 Luna vision API로 텍스트 추출
+    - 텍스트 단가: $0.10/$0.50 per 1M tokens (<=272K input)
+    - 이미지 입력 비용은 이미지 토큰 계산에 따라 달라짐
     - 최대 20페이지까지 처리 (이력서/포트폴리오 충분)
     """
     import httpx
@@ -168,7 +171,7 @@ async def _extract_with_openai_vision(file_path: str) -> str:
     file_size_mb = os.path.getsize(file_path) / (1024 * 1024)
     logger.info(
         f"Sending {len(page_images)} pages ({file_size_mb:.1f}MB PDF) "
-        f"to OpenAI GPT-4.1 mini vision"
+        f"to OpenAI GPT-6 Luna vision"
     )
 
     # 메시지 구성: 프롬프트 + 페이지 이미지들
@@ -197,9 +200,10 @@ async def _extract_with_openai_vision(file_path: str) -> str:
         })
 
     payload = {
-        "model": "gpt-4.1-mini",
+        "model": OPENAI_VISION_MODEL,
         "messages": [{"role": "user", "content": content}],
-        "max_tokens": 16000,
+        "max_completion_tokens": 16000,
+        "reasoning_effort": "none",
         "temperature": 0.0,
     }
 
