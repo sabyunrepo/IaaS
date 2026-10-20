@@ -621,10 +621,17 @@ async def generate_decision_support(
             logger.debug(f"KG evidence collection failed (non-fatal): {e}")
 
     # 1. 후보자 요약 생성 (LLM 우선, 규칙 기반 fallback)
-    summary = await _llm_generate_decision_summary(
-        candidate_summary, jd_analysis, document_analysis, output_language,
-        job_id=job_id, candidate_profile=candidate_profile,
-        code_analysis=code_analysis,
+    from app.workflows.utils import gather_with_cancel
+    summary, interviewer_guide = await gather_with_cancel(
+        _llm_generate_decision_summary(
+            candidate_summary, jd_analysis, document_analysis, output_language,
+            job_id=job_id, candidate_profile=candidate_profile,
+            code_analysis=code_analysis,
+        ),
+        _llm_generate_interviewer_tips(
+            questions, document_analysis, jd_analysis, output_language,
+            job_id=job_id, candidate_profile=candidate_profile,
+        ),
     )
     if summary is None:
         summary = _extract_decision_summary(candidate_summary, jd_analysis, document_analysis, lang=output_language, experience_level=experience_level, code_analysis=code_analysis)
@@ -642,10 +649,6 @@ async def generate_decision_support(
     activity.heartbeat()
 
     # 2. 면접관 가이드 팁 생성 (LLM 우선, 규칙 기반 fallback)
-    interviewer_guide = await _llm_generate_interviewer_tips(
-        questions, document_analysis, jd_analysis, output_language,
-        job_id=job_id, candidate_profile=candidate_profile,
-    )
     if interviewer_guide is None:
         interviewer_guide = _build_interviewer_tips(questions, document_analysis, jd_analysis, lang=output_language)
     activity.heartbeat()

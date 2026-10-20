@@ -584,9 +584,17 @@ async def generate_deep_analysis(
     # 1. 5축 레이더 점수 계산 (LLM 우선, 규칙 기반 fallback)
     # LLM 결과도 결정론적 공식 기반 ±15% 범위로 바운딩
     score_sources = []
-    llm_radar = await _llm_calculate_radar_scores(
-        jd_analysis, code_analysis, document_analysis, output_language, job_id=job_id,
-        linkedin_profile=linkedin_profile, candidate_profile=candidate_profile,
+    from app.workflows.utils import gather_with_cancel
+    llm_radar, skill_table = await gather_with_cancel(
+        _llm_calculate_radar_scores(
+            jd_analysis, code_analysis, document_analysis, output_language, job_id=job_id,
+            linkedin_profile=linkedin_profile, candidate_profile=candidate_profile,
+        ),
+        _llm_build_skill_table(
+            jd_analysis, code_analysis, document_analysis,
+            output_language=output_language, job_id=job_id,
+            candidate_profile=candidate_profile,
+        ),
     )
     if llm_radar:
         radar_candidate, radar_required, axis_sources, llm_reasoning = llm_radar
@@ -629,11 +637,6 @@ async def generate_deep_analysis(
 
     # 4. 스킬 매칭 테이블 생성 (LLM 우선, 규칙 기반 fallback)
     # JIT-41: candidate_profile 전달 → unified skills를 primary source로 사용
-    skill_table = await _llm_build_skill_table(
-        jd_analysis, code_analysis, document_analysis,
-        output_language=output_language, job_id=job_id,
-        candidate_profile=candidate_profile,
-    )
     if skill_table is None:
         skill_table = _build_skill_table(
             jd_analysis, code_analysis, document_analysis,

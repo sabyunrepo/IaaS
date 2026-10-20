@@ -428,7 +428,7 @@ async def finalize_output(
     """
     from app.services.cached_llm import CachedLLMService
     from app.core.config import settings
-    from app.workflows.utils import run_llm_with_prompt_config_heartbeat
+    from app.workflows.utils import run_llm_with_prompt_config_heartbeat, gather_with_cancel
 
     llm = CachedLLMService()
     raw_input = enriched_input.get("raw_input", {})
@@ -461,7 +461,6 @@ async def finalize_output(
         output_language=output_language,
     )
     # LLM 호출 중 주기적 heartbeat 전송 (타임아웃 방지)
-    candidate_summary = await run_llm_with_prompt_config_heartbeat(llm, summary_config, interval=30.0)
 
     # 3. 면접관 가이드
     activity.heartbeat("Generating interviewer guide...")
@@ -473,7 +472,10 @@ async def finalize_output(
         output_language=output_language,
     )
     # LLM 호출 중 주기적 heartbeat 전송 (타임아웃 방지)
-    interviewer_guide = await run_llm_with_prompt_config_heartbeat(llm, guide_config, interval=30.0)
+    candidate_summary, interviewer_guide = await gather_with_cancel(
+        run_llm_with_prompt_config_heartbeat(llm, summary_config, interval=30.0),
+        run_llm_with_prompt_config_heartbeat(llm, guide_config, interval=30.0),
+    )
 
     # 4. Avatar 다운로드 → S3 저장 (CORS/만료 해결)
     job_id = enriched_input.get("raw_input", {}).get("job_id", "unknown")
