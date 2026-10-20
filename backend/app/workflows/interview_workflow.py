@@ -61,6 +61,7 @@ class InterviewGenerationWorkflow:
         self._progress = 0
         self._current_phase = "pending"
         self._job_id = None
+        self._completed_repos = 0
 
     @workflow.run
     async def run(self, input_data: dict) -> dict:
@@ -688,6 +689,14 @@ class InterviewGenerationWorkflow:
     @workflow.query
     def get_status(self) -> str:
         return self._status
+
+    @workflow.signal
+    def code_analysis_progress(self, completed: int, total: int):
+        if self._status != JobStatus.ANALYZING.value or total <= 0:
+            return
+        self._completed_repos = max(self._completed_repos, min(max(completed, 0), total))
+        self._current_phase = f"Phase 2: Analysis — Code repositories {self._completed_repos}/{total}"
+        self._progress = max(self._progress, 25 + int(30 * self._completed_repos / total))
 
     @workflow.query
     def get_progress(self) -> dict:
