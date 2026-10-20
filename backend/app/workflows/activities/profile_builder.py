@@ -238,7 +238,7 @@ async def build_candidate_profile(
 
         # Build profile
         candidate_profile = UnifiedCandidateProfile(
-            name=profile.get("name", linkedin_profile.get("full_name", "Unknown")),
+            name=profile.get("name") or linkedin_profile.get("full_name") or "Unknown",
             email=profile.get("email"),
             avatar_url=linkedin_profile.get("avatar_url"),
             linkedin_url=linkedin_profile.get("profile_url"),
