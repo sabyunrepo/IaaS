@@ -10,7 +10,7 @@ from .config import settings
 
 engine = create_async_engine(
     settings.DATABASE_URL,
-    echo=settings.is_local,
+    echo=settings.SQL_ECHO,
     pool_size=settings.DB_POOL_SIZE,
     max_overflow=settings.DB_MAX_OVERFLOW,
     pool_recycle=3600,

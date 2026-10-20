@@ -16,6 +16,7 @@ class Settings(BaseSettings):
 
     # 환경
     ENV: str = "local"
+    SQL_ECHO: bool = False
 
     # 데이터베이스
     DATABASE_URL: str = "postgresql+asyncpg://postgres:postgres@localhost:5432/vantict"
