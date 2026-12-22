@@ -100,7 +100,7 @@ def _fetch_langfuse_prompt(prompt_name: str, **kwargs) -> str | None:
         # Check cache first
         if prompt_name not in _langfuse_prompt_cache:
             # Fetch prompt from Langfuse
-            prompt = client.get_prompt(prompt_name)
+            prompt = client.get_prompt(prompt_name, max_retries=0, fetch_timeout_seconds=5)
             _langfuse_prompt_cache[prompt_name] = prompt
             logger.debug(f"Fetched Langfuse prompt: {prompt_name} v{prompt.version}")
 
@@ -199,7 +199,7 @@ def get_prompt_with_metadata(filename: str, key: str, **kwargs) -> dict:
             client = get_langfuse_client()
             if client:
                 if langfuse_name not in _langfuse_prompt_cache:
-                    prompt_obj = client.get_prompt(langfuse_name)
+                    prompt_obj = client.get_prompt(langfuse_name, max_retries=0, fetch_timeout_seconds=5)
                     _langfuse_prompt_cache[langfuse_name] = prompt_obj
 
                 prompt_obj = _langfuse_prompt_cache[langfuse_name]
@@ -255,7 +255,7 @@ def get_prompt_with_config(filename: str, key: str, **kwargs) -> PromptWithConfi
             client = get_langfuse_client()
             if client:
                 if langfuse_name not in _langfuse_prompt_cache:
-                    prompt_obj = client.get_prompt(langfuse_name)
+                    prompt_obj = client.get_prompt(langfuse_name, max_retries=0, fetch_timeout_seconds=5)
                     _langfuse_prompt_cache[langfuse_name] = prompt_obj
                     logger.info(f"Fetched Langfuse prompt: {langfuse_name} v{prompt_obj.version}")
 

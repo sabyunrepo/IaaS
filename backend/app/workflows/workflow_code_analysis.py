@@ -62,7 +62,7 @@ async def run_parallel_code_analysis(
     manager_result = await workflow.execute_activity(
         analyze_code,
         args=[all_github_urls, enriched_input_data, execution_plan],
-        start_to_close_timeout=timedelta(minutes=20),
+        start_to_close_timeout=timedelta(minutes=60),  # Manager analyzes all selected repos sequentially.
         heartbeat_timeout=timedelta(seconds=180),
         retry_policy=EXTERNAL_API_RETRY,
     )

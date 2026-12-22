@@ -79,7 +79,7 @@ class TestParseDocumentValidation:
 
 
 class TestOpenAIVisionOCR:
-    """OpenAI GPT-4.1 mini vision OCR 관련 테스트"""
+    """OpenAI GPT-6 Luna vision OCR 관련 테스트"""
 
     @pytest.mark.asyncio
     async def test_openai_vision_primary_when_api_key_present(self, tmp_path, monkeypatch):
@@ -109,7 +109,7 @@ class TestOpenAIVisionOCR:
         monkeypatch.setattr(dp, "_extract_with_openai_vision", AsyncMock(return_value=vision_text))
 
         result = await dp._parse_pdf(str(pdf_file))
-        assert result.parser_used == "openai-gpt-4.1-mini"
+        assert result.parser_used == "openai-gpt-6-luna"
         assert "경력" in result.text
         assert result.metadata.get("ocr") is True
 

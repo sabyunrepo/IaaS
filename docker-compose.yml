@@ -160,6 +160,7 @@ services:
       - JWT_SECRET=${JWT_SECRET:-dev-secret-change-in-production}
       - INTERNAL_API_URL=http://backend:8000
       - INTERNAL_API_TOKEN=${INTERNAL_API_TOKEN:-dev-internal-token}
+      - SKIP_MIGRATIONS=1
     volumes:
       - ./backend:/app
       - backend_venv:/app/.venv

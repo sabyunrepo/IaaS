@@ -2,6 +2,7 @@
 backend/app/workflows/activities/finalization.py
 최종화 Activity — 면접 스크립트 조립 및 저장
 """
+import asyncio
 import json
 import logging
 from datetime import datetime, timezone
@@ -427,7 +428,7 @@ async def finalize_output(
     """
     from app.services.cached_llm import CachedLLMService
     from app.core.config import settings
-    from app.workflows.utils import run_llm_with_prompt_config_heartbeat
+    from app.workflows.utils import run_llm_with_prompt_config_heartbeat, gather_with_cancel
 
     llm = CachedLLMService()
     raw_input = enriched_input.get("raw_input", {})
@@ -452,7 +453,7 @@ async def finalize_output(
     if code_truncated:
         logger.warning(f"code_analysis truncated for summary: {len(code_json)} → {MAX_ANALYSIS_CHARS} chars")
 
-    summary_config = get_prompt_with_config(
+    summary_config = await asyncio.to_thread(get_prompt_with_config,
         "finalization.yaml", "candidate_summary",
         document_analysis=doc_json[:MAX_ANALYSIS_CHARS],
         code_analysis=code_json[:MAX_ANALYSIS_CHARS],
@@ -460,11 +461,10 @@ async def finalize_output(
         output_language=output_language,
     )
     # LLM 호출 중 주기적 heartbeat 전송 (타임아웃 방지)
-    candidate_summary = await run_llm_with_prompt_config_heartbeat(llm, summary_config, interval=30.0)
 
     # 3. 면접관 가이드
     activity.heartbeat("Generating interviewer guide...")
-    guide_config = get_prompt_with_config(
+    guide_config = await asyncio.to_thread(get_prompt_with_config,
         "finalization.yaml", "interviewer_guide",
         experience_level=raw_input.get("experience_level", "Mid"),
         total_questions=len(questions),
@@ -472,7 +472,10 @@ async def finalize_output(
         output_language=output_language,
     )
     # LLM 호출 중 주기적 heartbeat 전송 (타임아웃 방지)
-    interviewer_guide = await run_llm_with_prompt_config_heartbeat(llm, guide_config, interval=30.0)
+    candidate_summary, interviewer_guide = await gather_with_cancel(
+        run_llm_with_prompt_config_heartbeat(llm, summary_config, interval=30.0),
+        run_llm_with_prompt_config_heartbeat(llm, guide_config, interval=30.0),
+    )
 
     # 4. Avatar 다운로드 → S3 저장 (CORS/만료 해결)
     job_id = enriched_input.get("raw_input", {}).get("job_id", "unknown")

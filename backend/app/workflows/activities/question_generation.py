@@ -5,6 +5,7 @@ backend/app/workflows/activities/question_generation.py
 Enhancement Activities는 question_enhancement.py로 분리됨.
 유틸리티(상수, 헬퍼)는 question_generation_utils.py로 분리됨.
 """
+import asyncio
 import logging
 import uuid
 
@@ -244,7 +245,7 @@ async def select_topics(analysis: dict, enriched_input: dict, job_id: str | None
     candidate_context = build_candidate_context(analysis, enriched_input)
 
     from app.prompts import get_prompt_with_config
-    prompt_config = get_prompt_with_config(
+    prompt_config = await asyncio.to_thread(get_prompt_with_config,
         "question_topic_selection.yaml", "select_topics",
         max_questions=max_questions,
         experience_level=experience_level,
@@ -478,7 +479,7 @@ async def craft_question(
     # 카테고리별 데이터 소스 필터링 — 불필요한 데이터 제외 (토큰 절감 + 품질 향상)
     candidate_context = build_candidate_context(analysis, enriched_input, category=category)
     try:
-        prompt_config = get_prompt_with_config(
+        prompt_config = await asyncio.to_thread(get_prompt_with_config,
             category_file, category_prompt_key,
             output_language=output_language,
             experience_level=experience_level,
@@ -492,7 +493,7 @@ async def craft_question(
         logger.info(f"Using category-specific prompt: {category_prompt_key} from {category_file}")
     except (KeyError, FileNotFoundError, Exception) as e:
         logger.warning(f"Category file '{category_file}' not found, falling back to generic: {e}")
-        prompt_config = get_prompt_with_config(
+        prompt_config = await asyncio.to_thread(get_prompt_with_config,
             "question_craft.yaml", "craft_question",
             output_language=output_language,
             experience_level=experience_level,

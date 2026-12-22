@@ -18,21 +18,36 @@ logger = logging.getLogger(__name__)
 EMBEDDING_DIM = 1536
 
 
-async def _get_embedding(content: str) -> list[float]:
-    """Generate embedding vector using LiteLLM."""
+EMBEDDING_BATCH_SIZE = 8
+
+
+async def _get_embeddings(contents: list[str]) -> list[list[float]]:
+    """Embed small batches and keep vectors aligned with the input order."""
     from litellm import aembedding
     from app.core.config import settings
 
+    embeddings = []
     try:
-        response = await aembedding(
-            model="text-embedding-3-small",
-            input=[content[:8000]],  # truncate to model limit
-            api_key=settings.OPENAI_API_KEY,
-        )
-        return response.data[0]["embedding"]
+        for start in range(0, len(contents), EMBEDDING_BATCH_SIZE):
+            batch = contents[start:start + EMBEDDING_BATCH_SIZE]
+            response = await aembedding(
+                model="text-embedding-3-small",
+                input=[content[:8000] for content in batch],
+                api_key=settings.OPENAI_API_KEY,
+            )
+            rows = sorted(response.data, key=lambda row: row["index"])
+            if [row["index"] for row in rows] != list(range(len(batch))):
+                raise ValueError("Embedding response is incomplete or has duplicate indexes")
+            embeddings.extend(row["embedding"] for row in rows)
+        return embeddings
     except Exception as e:
         logger.error(f"Embedding generation failed: {e}")
         raise
+
+
+async def _get_embedding(content: str) -> list[float]:
+    """Single-query compatibility wrapper."""
+    return (await _get_embeddings([content]))[0]
 
 
 class VectorStore:
@@ -64,9 +79,9 @@ class VectorStore:
             # Store entire profile as single embedding
             entries.append(("profile", str(profile)[:4000]))
 
+        embeddings = await _get_embeddings([content_text for _, content_text in entries])
         async with async_session() as session:
-            for content_key, content_text in entries:
-                embedding = await _get_embedding(content_text)
+            for (content_key, content_text), embedding in zip(entries, embeddings, strict=True):
                 row = EmbeddingDB(
                     id=uuid.uuid4(),
                     job_id=uuid.UUID(self.job_id),
@@ -101,9 +116,9 @@ class VectorStore:
         if not entries:
             entries.append(("code", str(implementation)[:4000]))
 
+        embeddings = await _get_embeddings([content_text for _, content_text in entries])
         async with async_session() as session:
-            for content_key, content_text in entries:
-                embedding = await _get_embedding(content_text)
+            for (content_key, content_text), embedding in zip(entries, embeddings, strict=True):
                 row = EmbeddingDB(
                     id=uuid.uuid4(),
                     job_id=uuid.UUID(self.job_id),

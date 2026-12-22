@@ -432,7 +432,7 @@ class CachedLLMService:
             return
         try:
             redis = await self._get_redis()
-            await redis.setex(key, self.ttl, json.dumps(data, default=str))
+            await redis.setex(key, self.ttl, json.dumps(data, ensure_ascii=False, separators=(",", ":"), default=str))
         except Exception as e:
             logger.warning(f"Redis cache write failed: {e}")
 
@@ -454,7 +454,7 @@ class CachedLLMService:
         ms = self._model_settings(model, override_max_tokens, temperature=temperature, extra_body=extra_body)
         try:
             agent = get_llm_agent(output_type=result_type, model=model)
-            run_result = await asyncio.shield(agent.run(prompt, model_settings=ms))
+            run_result = await agent.run(prompt, model_settings=ms)
         except asyncio.CancelledError:
             logger.warning(f"LLM call cancelled for model {model}")
             raise
@@ -465,7 +465,11 @@ class CachedLLMService:
                 if trace_meta:
                     self._log_fallback_event(model, fallback_model, trace_meta)
                 agent = get_llm_agent(output_type=result_type, model=fallback_model)
-                run_result = await asyncio.shield(agent.run(prompt, model_settings=ms))
+                # Provider-specific primary options must not leak into the fallback.
+                fallback_ms = self._model_settings(
+                    fallback_model, override_max_tokens, temperature=temperature,
+                )
+                run_result = await agent.run(prompt, model_settings=fallback_ms)
             else:
                 raise
 

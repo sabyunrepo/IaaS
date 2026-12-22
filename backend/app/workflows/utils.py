@@ -15,6 +15,18 @@ logger = logging.getLogger(__name__)
 T = TypeVar("T")
 
 
+async def gather_with_cancel(*operations: Awaitable[Any]) -> list[Any]:
+    """Run independent operations, joining siblings before propagating failure."""
+    tasks = [asyncio.ensure_future(operation) for operation in operations]
+    try:
+        return await asyncio.gather(*tasks)
+    except BaseException:
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        raise
+
+
 async def run_with_heartbeat(
     coro: Awaitable[T],
     interval: float = 30.0,
