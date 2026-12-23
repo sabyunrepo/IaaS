@@ -45,11 +45,13 @@ class TestActivityRegistration:
             "build_candidate_profile",
             # JD Matching
             "match_candidate_to_jd",
+            "update_job_status_activity",
+            "send_email_notification",
         ]
         assert names == expected
 
     def test_activity_count(self):
-        assert len(ACTIVITIES) == 31
+        assert len(ACTIVITIES) == 33
 
 
 class TestWorkflow:
