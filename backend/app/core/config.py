@@ -16,6 +16,7 @@ class Settings(BaseSettings):
 
     # 환경
     ENV: str = "local"
+    SQL_ECHO: bool = False
 
     # 데이터베이스
     DATABASE_URL: str = "postgresql+asyncpg://postgres:postgres@localhost:5432/vantict"
@@ -57,7 +58,10 @@ class Settings(BaseSettings):
     ZAI_API_KEY: str | None = None  # Z.AI (Zhipu AI) API Key for GLM models
     MOONSHOT_API_KEY: str | None = None  # Moonshot AI (Kimi) API Key
     LLM_MODEL: str = "openai:gpt-4o"
-    LLM_FALLBACK_MODEL: str = "zai/glm-4.7-flashx"
+    # zai/glm-4.7-flashx 는 실존하지 않는 모델 슬러그이며, 호출 시 Z.AI 가
+    # "Insufficient balance" 429 로 응답해 폴백이 전혀 동작하지 않았다.
+    # 무료 티어에서 실제 서빙되는 zai/glm-4.5-flash 로 교체한다.
+    LLM_FALLBACK_MODEL: str = "zai/glm-4.5-flash"
     # GLM 모델 (Z.AI - Zhipu AI)
     # glm-4.5-flash: 무료!, glm-4.5-air: 저렴, glm-4.7: 최신 플래그십
     GLM_MODEL: str = "zai/glm-4.5-flash"  # 무료 모델
@@ -77,9 +81,10 @@ class Settings(BaseSettings):
     # LinkedIn (Bright Data Web Scraper API)
     BRIGHTDATA_API_TOKEN: str | None = None
 
-    # Email Notification (Gmail SMTP)
-    SMTP_HOST: str = "smtp.gmail.com"
-    SMTP_PORT: int = 587
+    # Email Notification (SMTP)
+    SMTP_HOST: str = "mail.mystery-place.com"
+    SMTP_PORT: int = 465
+    SMTP_SECURITY: str = "SSL"  # SSL (port 465) or STARTTLS (port 587)
     SMTP_USERNAME: str | None = None
     SMTP_PASSWORD: str | None = None
     SMTP_FROM_EMAIL: str | None = None
@@ -106,6 +111,9 @@ class Settings(BaseSettings):
 
     # LLM Cache
     LLM_CACHE_ENABLED: bool = True  # False면 LLM 응답 캐싱 비활성화
+
+    # Kimi K2.5 thinking 모드 글로벌 override — auto(정책) | on | off
+    LLM_KIMI_THINKING: str = "auto"
 
     # Embedding
     EMBEDDING_DIMENSION: int = 1536

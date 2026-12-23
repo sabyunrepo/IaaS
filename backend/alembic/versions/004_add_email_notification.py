@@ -13,8 +13,15 @@ down_revision: Union[str, None] = "003_analysis_logs"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
+
 def upgrade() -> None:
+    bind = op.get_bind()
+    inspector = sa.inspect(bind)
+    cols = {c["name"] for c in inspector.get_columns("users")}
+    if "email_notification_enabled" in cols:
+        return
     op.add_column("users", sa.Column("email_notification_enabled", sa.Boolean(), nullable=True))
+
 
 def downgrade() -> None:
     op.drop_column("users", "email_notification_enabled")

@@ -61,6 +61,7 @@ class InterviewGenerationWorkflow:
         self._progress = 0
         self._current_phase = "pending"
         self._job_id = None
+        self._completed_repos = 0
 
     @workflow.run
     async def run(self, input_data: dict) -> dict:
@@ -332,7 +333,7 @@ class InterviewGenerationWorkflow:
             # 4a. 품질 검토
             review = await workflow.execute_activity(
                 review_questions,
-                args=[questions, output_language],
+                args=[questions, output_language, analysis],
                 start_to_close_timeout=timedelta(minutes=7),  # 20개 질문 일괄 검토, Kimi K2 대비
                 heartbeat_timeout=timedelta(seconds=120),
                 retry_policy=LLM_RETRY,
@@ -341,18 +342,20 @@ class InterviewGenerationWorkflow:
             # 4a-1. Revision loop (최대 1회, flagged 질문만 revise)
             revision_count = 0
             max_revisions = 1
+            accurate_revision_count = workflow.patched("actual-revision-count-v1")
             while (
                 isinstance(review, dict)
                 and review.get("verdict") == "NEEDS_REVISION"
                 and revision_count < max_revisions
             ):
-                revision_count += 1
-                await self._update_status(
-                    JobStatus.REVIEWING,
-                    f"Phase 4: Revision {revision_count}/{max_revisions}",
-                    85 + revision_count,
-                )
-
+                # Preserve the status activity recorded by pre-fix workflow histories.
+                if not accurate_revision_count:
+                    revision_count += 1
+                    await self._update_status(
+                        JobStatus.REVIEWING,
+                        f"Phase 4: Revision {revision_count}/{max_revisions}",
+                        85 + revision_count,
+                    )
                 # C: flagged 질문만 추출하여 revise에 전달 (토큰 절감)
                 flagged_indices: set[int] = set()
                 for qr in review.get("questions_to_revise", []):
@@ -373,6 +376,14 @@ class InterviewGenerationWorkflow:
                 if not flagged_indices:
                     break
 
+                if accurate_revision_count:
+                    revision_count += 1
+                    await self._update_status(
+                        JobStatus.REVIEWING,
+                        f"Phase 4: Revision {revision_count}/{max_revisions}",
+                        85 + revision_count,
+                    )
+
                 # flagged 질문만 추출 (원본 인덱스를 _original_idx로 보존)
                 flagged_questions = []
                 for idx in sorted(flagged_indices):
@@ -390,7 +401,7 @@ class InterviewGenerationWorkflow:
                 )
                 review = await workflow.execute_activity(
                     review_questions,
-                    args=[questions, output_language],
+                    args=[questions, output_language, analysis],
                     start_to_close_timeout=timedelta(minutes=7),
                     heartbeat_timeout=timedelta(seconds=120),
                     retry_policy=LLM_RETRY,
@@ -419,7 +430,7 @@ class InterviewGenerationWorkflow:
             final_script = await workflow.execute_activity(
                 finalize_output,
                 args=[questions, analysis, enriched],
-                start_to_close_timeout=timedelta(minutes=5),
+                start_to_close_timeout=timedelta(minutes=10),  # Summary and guide LLM calls run sequentially.
                 heartbeat_timeout=timedelta(seconds=60),
                 retry_policy=LLM_RETRY,
             )
@@ -473,11 +484,11 @@ class InterviewGenerationWorkflow:
                         document_analysis,
                         job_id,
                         output_language,
-                        input_data.get("experience_level", "미들"),
+                        input_data.get("experience_level", "Mid"),
                         linkedin_profile,
                         candidate_profile,
                     ],
-                    start_to_close_timeout=timedelta(minutes=5),
+                    start_to_close_timeout=timedelta(minutes=10),  # Radar and skill-table LLM calls run sequentially.
                     heartbeat_timeout=timedelta(seconds=120),
                     retry_policy=DEFAULT_RETRY,
                 ),
@@ -490,11 +501,11 @@ class InterviewGenerationWorkflow:
                         document_analysis,
                         job_id,
                         output_language,
-                        input_data.get("experience_level", "미들"),
+                        input_data.get("experience_level", "Mid"),
                         candidate_profile,
                         code_analysis_data,
                     ],
-                    start_to_close_timeout=timedelta(minutes=5),
+                    start_to_close_timeout=timedelta(minutes=10),  # Decision summary and interviewer tips run sequentially.
                     heartbeat_timeout=timedelta(seconds=120),
                     retry_policy=DEFAULT_RETRY,
                 ),
@@ -678,6 +689,14 @@ class InterviewGenerationWorkflow:
     @workflow.query
     def get_status(self) -> str:
         return self._status
+
+    @workflow.signal
+    def code_analysis_progress(self, completed: int, total: int):
+        if self._status != JobStatus.ANALYZING.value or total <= 0:
+            return
+        self._completed_repos = max(self._completed_repos, min(max(completed, 0), total))
+        self._current_phase = f"Phase 2: Analysis — Code repositories {self._completed_repos}/{total}"
+        self._progress = max(self._progress, 25 + int(30 * self._completed_repos / total))
 
     @workflow.query
     def get_progress(self) -> dict:

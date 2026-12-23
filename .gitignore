@@ -5,6 +5,7 @@
 .env.tunnel
 backend/data/
 node_modules/
+jittda-landingpage-legacy/
 
 # Byte-compiled / optimized / DLL files
 __pycache__/

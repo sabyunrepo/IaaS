@@ -17,7 +17,8 @@ from app.workflows.utils import run_llm_with_prompt_config_heartbeat
 logger = logging.getLogger(__name__)
 
 # 병렬 처리 상수
-ENHANCEMENT_MAX_CONCURRENCY = 10  # 동시 LLM 호출 제한 (API rate limit 방지)
+# Four enhancement activities plus one guide stay below the account limit of 40.
+ENHANCEMENT_MAX_CONCURRENCY = 8
 
 
 async def _run_batched_enhancement(
@@ -48,8 +49,8 @@ async def _run_batched_enhancement(
         """질문 1개에 대한 LLM 호출 (세마포어로 동시성 제한, JIT-70: 실패 시 1회 재시도)"""
         async with semaphore:
             vars_ = {**(extra_vars or {})}
-            vars_["questions_json"] = json.dumps([question], ensure_ascii=False, default=str)
-            prompt_config = get_prompt_with_config(prompt_file, prompt_name, **vars_)
+            vars_["questions_json"] = json.dumps([question], ensure_ascii=False, separators=(",", ":"), default=str)
+            prompt_config = await asyncio.to_thread(get_prompt_with_config, prompt_file, prompt_name, **vars_)
             result = await llm.run_with_prompt_config(prompt_config)
             validated = validate_llm_output(result, activity_name=f"{activity_name}_q{idx}")
             if isinstance(validated, dict) and validated:
@@ -57,7 +58,7 @@ async def _run_batched_enhancement(
 
             # JIT-70: JSON 파싱 실패 시 1회 재시도
             logger.warning(f"{activity_name}_q{idx}: empty result, retrying once")
-            prompt_config = get_prompt_with_config(prompt_file, prompt_name, **vars_)
+            prompt_config = await asyncio.to_thread(get_prompt_with_config, prompt_file, prompt_name, **vars_)
             result = await llm.run_with_prompt_config(prompt_config)
             validated = validate_llm_output(result, activity_name=f"{activity_name}_q{idx}_retry")
             return validated if isinstance(validated, dict) else {}
@@ -166,7 +167,7 @@ async def craft_evaluation_scenarios(questions: list[dict], enriched_input: dict
     """3d. Scenario Writer Agent — 3단계 평가 시나리오 생성 (배치 병렬)"""
     raw_input = enriched_input.get("raw_input", {})
     output_language = raw_input.get("language_config", {}).get("output_language", "ko")
-    experience_level = raw_input.get("experience_level", "미들")
+    experience_level = raw_input.get("experience_level", "Mid")
 
     validated = await _run_batched_enhancement(
         questions=questions[:25],
@@ -230,7 +231,7 @@ async def design_follow_ups(questions: list[dict], enriched_input: dict) -> dict
     """3e. Follow-up Designer Agent — 후속질문 분기 설계 (질문별 병렬)"""
     raw_input = enriched_input.get("raw_input", {})
     output_language = raw_input.get("language_config", {}).get("output_language", "ko")
-    experience_level = raw_input.get("experience_level", "미들")
+    experience_level = raw_input.get("experience_level", "Mid")
 
     validated = await _run_batched_enhancement(
         questions=questions[:25],
@@ -311,7 +312,7 @@ async def generate_decision_guide(analysis: dict, enriched_input: dict) -> dict:
     llm = CachedLLMService()
     raw_input = enriched_input.get("raw_input", {})
     output_language = raw_input.get("language_config", {}).get("output_language", "ko")
-    experience_level = raw_input.get("experience_level", "미들")
+    experience_level = raw_input.get("experience_level", "Mid")
 
     # Summarize analysis for the prompt
     analysis_summary = json.dumps({
@@ -322,7 +323,7 @@ async def generate_decision_guide(analysis: dict, enriched_input: dict) -> dict:
     categories = ["role_fit", "technical_depth", "execution_ownership", "communication", "risk_flags"]
     category_summary = json.dumps(categories, ensure_ascii=False)
 
-    prompt_config = get_prompt_with_config(
+    prompt_config = await asyncio.to_thread(get_prompt_with_config,
         "question_enhancement.yaml", "generate_decision_guide",
         output_language=output_language,
         experience_level=experience_level,
@@ -382,7 +383,7 @@ async def revise_questions(
     logger.info(f"revise_questions: {len(flagged_questions)}/{len(all_questions)} flagged questions to revise")
 
     # flagged 질문만 LLM에 전달 (토큰 ~84K → ~5-20K)
-    prompt_config = get_prompt_with_config(
+    prompt_config = await asyncio.to_thread(get_prompt_with_config,
         "question_enhancement.yaml", "revise_questions",
         output_language=output_language,
         questions_json=json.dumps(flagged_questions, ensure_ascii=False, default=str),

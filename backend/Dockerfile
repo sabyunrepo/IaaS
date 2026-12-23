@@ -17,6 +17,9 @@ RUN --mount=type=cache,target=/root/.cache/pip \
 
 # Source code
 COPY . .
+RUN chmod +x /app/scripts/migrate_and_run.sh
+
+ENTRYPOINT ["/app/scripts/migrate_and_run.sh"]
 
 # Development target
 FROM base AS development

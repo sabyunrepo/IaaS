@@ -308,8 +308,12 @@ class CachedLLMService:
         model: str | None = None,
         override_max_tokens: int | None = None,
         temperature: float = 0.0,
+        extra_body: dict | None = None,
     ):
-        """모델별 최적 ModelSettings 반환 (temperature 기본값 0.0 = 결정적 출력)"""
+        """모델별 최적 ModelSettings 반환 (temperature 기본값 0.0 = 결정적 출력).
+
+        extra_body는 Kimi thinking 같은 provider-specific 파라미터 전달용.
+        """
         from pydantic_ai import ModelSettings
         from app.services.llm_config import get_max_output_tokens
         if override_max_tokens:
@@ -318,17 +322,83 @@ class CachedLLMService:
             max_tokens = get_max_output_tokens(model)
         else:
             max_tokens = settings.LLM_MAX_OUTPUT_TOKENS
-        return ModelSettings(max_tokens=max_tokens, temperature=temperature)
+        kwargs: dict[str, Any] = {"max_tokens": max_tokens, "temperature": temperature}
+        if extra_body:
+            kwargs["extra_body"] = extra_body
+        return ModelSettings(**kwargs)
 
     @staticmethod
-    def _make_cache_key(prompt: str, model: str, activity_name: str | None = None, job_id: str | None = None) -> str:
+    def _build_kimi_thinking_args(
+        *,
+        model: str,
+        prompt_name: str | None = None,
+        activity_name: str | None = None,
+        langfuse_config: dict | None = None,
+        base_temperature: float = 0.0,
+    ) -> tuple[dict | None, float]:
+        """Kimi K2.5용 extra_body + 강제 temperature 반환.
+
+        Kimi가 아니면 (None, base_temperature) 그대로 통과.
+        Kimi이면 thinking 정책을 해석해 extra_body={"thinking": {...}}와
+        Kimi가 허용하는 고정 temperature(1.0/0.6)를 반환.
+        """
+        from app.services.llm_config import is_kimi_model, resolve_kimi_thinking
+        if not is_kimi_model(model):
+            return None, base_temperature
+        enabled = resolve_kimi_thinking(
+            prompt_name=prompt_name,
+            activity_name=activity_name,
+            langfuse_config=langfuse_config,
+        )
+        forced_temp = 1.0 if enabled else 0.6
+        # Kimi 제약: thinking=ON → 1.0, OFF → 0.6. 그 외 값은 HTTP 400.
+        # 기본값(0.0)은 실제 operator가 설정한 값이 아니므로 로깅 노이즈만 만듦 → 제외.
+        # 1.0/0.6 그대로면 override가 아니므로 제외.
+        if base_temperature not in (0.0, 1.0, 0.6):
+            logger.info(
+                "Kimi temperature override: %.2f → %.2f (thinking=%s, prompt=%s)",
+                base_temperature,
+                forced_temp,
+                "enabled" if enabled else "disabled",
+                prompt_name or activity_name,
+            )
+        return (
+            {"thinking": {"type": "enabled" if enabled else "disabled"}},
+            forced_temp,
+        )
+
+    @staticmethod
+    def _make_cache_key(
+        prompt: str,
+        model: str,
+        activity_name: str | None = None,
+        job_id: str | None = None,
+        temperature: float | None = None,
+        extra_body: dict | None = None,
+    ) -> str:
         """캐시 키 생성 (Activity + Job 스코프 통합)
 
         키 형식:
           글로벌:   llm_cache:{activity}:{hash}
           잡스코프: llm_cache:job:{job_id}:{activity}:{hash}
+
+        해싱 대상에 temperature / extra_body도 포함한다. 이유:
+          - Kimi thinking 토글(Langfuse operator가 config.thinking.type 변경)이나
+            env LLM_KIMI_THINKING on/off 전환 시 동일 prompt+model이라도
+            실제 출력 분포가 다름(reasoning vs non-reasoning).
+          - 이전 구현(`model:prompt`)은 이런 조건 차이를 키에 반영하지 않아
+            thinking 토글 후 TTL 만료까지 stale 결과를 서빙했다.
+
+        Separator(`|`)는 이전 포맷(`model:prompt`)의 콜론과 달라 기존 배포에서
+        생성된 orphan 키가 우연히 같은 해시로 충돌할 가능성을 없앤다.
         """
-        content = f"{model}:{prompt}"
+        content_parts = [model]
+        if temperature is not None:
+            content_parts.append(f"t={temperature}")
+        if extra_body:
+            content_parts.append(f"eb={json.dumps(extra_body, sort_keys=True)}")
+        content_parts.append(prompt)
+        content = "|".join(content_parts)
         hash_part = hashlib.sha256(content.encode()).hexdigest()
         parts = ["llm_cache"]
         if job_id:
@@ -362,7 +432,7 @@ class CachedLLMService:
             return
         try:
             redis = await self._get_redis()
-            await redis.setex(key, self.ttl, json.dumps(data, default=str))
+            await redis.setex(key, self.ttl, json.dumps(data, ensure_ascii=False, separators=(",", ":"), default=str))
         except Exception as e:
             logger.warning(f"Redis cache write failed: {e}")
 
@@ -376,14 +446,15 @@ class CachedLLMService:
         override_max_tokens: int | None = None,
         trace_meta: dict | None = None,
         temperature: float = 0.0,
+        extra_body: dict | None = None,
     ) -> tuple[Any, Any]:
         """LLM 호출 + 폴백 + 결과 정규화. (data, run_result) 반환."""
         from app.services.llm_config import get_llm_agent
 
-        ms = self._model_settings(model, override_max_tokens, temperature=temperature)
+        ms = self._model_settings(model, override_max_tokens, temperature=temperature, extra_body=extra_body)
         try:
             agent = get_llm_agent(output_type=result_type, model=model)
-            run_result = await asyncio.shield(agent.run(prompt, model_settings=ms))
+            run_result = await agent.run(prompt, model_settings=ms)
         except asyncio.CancelledError:
             logger.warning(f"LLM call cancelled for model {model}")
             raise
@@ -394,7 +465,11 @@ class CachedLLMService:
                 if trace_meta:
                     self._log_fallback_event(model, fallback_model, trace_meta)
                 agent = get_llm_agent(output_type=result_type, model=fallback_model)
-                run_result = await asyncio.shield(agent.run(prompt, model_settings=ms))
+                # Provider-specific primary options must not leak into the fallback.
+                fallback_ms = self._model_settings(
+                    fallback_model, override_max_tokens, temperature=temperature,
+                )
+                run_result = await agent.run(prompt, model_settings=fallback_ms)
             else:
                 raise
 
@@ -418,6 +493,7 @@ class CachedLLMService:
         activity_name: str | None = None,
         override_max_tokens: int | None = None,
         temperature: float = 0.0,
+        extra_body: dict | None = None,
     ) -> Any:
         """캐시 조회 → LLM 호출 → Langfuse 로깅 → 캐시 저장 (공통 파이프라인)"""
         # 1. 캐시 조회
@@ -429,6 +505,7 @@ class CachedLLMService:
         data, run_result = await self._call_llm_with_fallback(
             prompt, model, result_type, override_max_tokens, trace_meta,
             temperature=temperature,
+            extra_body=extra_body,
         )
 
         # 3. Langfuse 로깅
@@ -457,13 +534,22 @@ class CachedLLMService:
             model = get_model_for_activity(activity_name)
         model = model or settings.LLM_MODEL
 
+        extra_body, temperature = self._build_kimi_thinking_args(
+            model=model, activity_name=activity_name
+        )
+
         return await self._execute_with_cache(
             prompt=prompt,
             model=model,
-            cache_key=self._make_cache_key(prompt, model, activity_name),
+            cache_key=self._make_cache_key(
+                prompt, model, activity_name,
+                temperature=temperature, extra_body=extra_body,
+            ),
             trace_meta=get_current_trace_metadata(),
             result_type=result_type,
             activity_name=activity_name,
+            temperature=temperature,
+            extra_body=extra_body,
         )
 
     async def run_for_job(
@@ -480,13 +566,22 @@ class CachedLLMService:
             model = get_model_for_activity(activity_name)
         model = model or settings.LLM_MODEL
 
+        extra_body, temperature = self._build_kimi_thinking_args(
+            model=model, activity_name=activity_name
+        )
+
         return await self._execute_with_cache(
             prompt=prompt,
             model=model,
-            cache_key=self._make_cache_key(prompt, model, activity_name, job_id=job_id),
+            cache_key=self._make_cache_key(
+                prompt, model, activity_name, job_id=job_id,
+                temperature=temperature, extra_body=extra_body,
+            ),
             trace_meta={**get_current_trace_metadata(), "job_id": job_id},
             result_type=result_type,
             activity_name=activity_name,
+            temperature=temperature,
+            extra_body=extra_body,
         )
 
     async def run_with_prompt_config(
@@ -518,15 +613,28 @@ class CachedLLMService:
             if temp is not None:
                 config_temperature = float(temp)
 
+        # Kimi thinking 모드는 prompt_name + Langfuse config로 해석.
+        # Kimi일 때만 extra_body와 강제 temperature(1.0/0.6)가 적용됨.
+        extra_body, config_temperature = self._build_kimi_thinking_args(
+            model=model,
+            prompt_name=prompt_name,
+            langfuse_config=prompt_config.config,
+            base_temperature=config_temperature,
+        )
+
         return await self._execute_with_cache(
             prompt=prompt,
             model=model,
-            cache_key=self._make_cache_key(prompt, model, prompt_name),
+            cache_key=self._make_cache_key(
+                prompt, model, prompt_name,
+                temperature=config_temperature, extra_body=extra_body,
+            ),
             trace_meta=trace_meta,
             result_type=result_type,
             activity_name=prompt_name,
             override_max_tokens=config_max_tokens,
             temperature=config_temperature,
+            extra_body=extra_body,
         )
 
     # ─── Langfuse 이벤트 로깅 ────────────────────────────

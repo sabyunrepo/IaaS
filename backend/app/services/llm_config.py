@@ -24,9 +24,9 @@ T = TypeVar('T', bound=BaseModel)
 # Activity별 최적 LLM 모델 설정 (Langfuse upload_prompts_to_langfuse.py와 동기화)
 # =============================================================================
 # 모델 선택 기준:
-# - 전체 Activity: Kimi K2.5 (256K context, $0.23/$3.00 per 1M USD)
-# - 코드 분석: Kimi K2.5 (enhanced agentic coding + 멀티모달)
-# - JD 분석: GPT-4.1 mini (저컨텍스트 구조화 추출, $0.40/$1.60 per 1M USD)
+# - 전체 Activity: Kimi K2.6 (256K context, $0.95/$4.00 per 1M USD)
+# - 코드 분석: Kimi K2.6 (agentic coding + 멀티모달)
+# - JD 분석: GPT-6 Luna (구조화 추출, $0.10/$0.50 per 1M USD, <=272K input)
 # - Fallback: GLM-4.5-flash 무료 모델 (settings.LLM_FALLBACK_MODEL)
 # =============================================================================
 
@@ -45,15 +45,107 @@ GLM_CODER_MODEL = "zai/glm-4.7"  # 코드 분석용 플래그십
 # 중국어+영어 최적화, 코드 분석/문서 이해에 강점
 KIMI_K2_MODEL = "moonshot/kimi-k2-0905-preview"  # K2: 256K, MoE 1T(32B active)
 KIMI_K2_5_MODEL = "moonshot/kimi-k2.5"  # K2.5: 256K, 멀티모달, Agent Swarm
-KIMI_CHAT_MODEL = KIMI_K2_5_MODEL  # 전체 Activity 기본 — K2.5 업그레이드
-KIMI_CODER_MODEL = KIMI_K2_5_MODEL  # 코드 분석 — K2.5 멀티모달 + agentic coding
+KIMI_K2_6_MODEL = "moonshot/kimi-k2.6"  # 256K, $0.95/$4.00 per 1M USD
+KIMI_CHAT_MODEL = KIMI_K2_6_MODEL
+KIMI_CODER_MODEL = KIMI_K2_6_MODEL
 
 # OpenAI 모델
-# GPT-4.1 mini: 1M context, $0.40/$1.60 per 1M USD — 저컨텍스트 구조화 작업에 최적
-GPT_41_MINI_MODEL = "openai/gpt-4.1-mini"
+# GPT-6 Luna: 1.05M context, $0.10/$0.50 per 1M USD (<=272K input).
+# Chat Completions의 구조화 출력 도구 호출은 reasoning_effort="none" 필요.
+# NOTE: pydantic-ai v1.x는 네이티브 OpenAI 모델에 'openai:' (콜론) 식별자를 요구함.
+#       'openai/' (슬래시)를 주면 pydantic-ai가 UserError: Unknown model 로 거부하고
+#       analyze_jd 가 즉시 실패 → 폴백으로 넘어가게 되어 프로덕션에서 근본 장애 원인이 됨.
+GPT_LUNA_MODEL = "openai:gpt-6-luna"
 
 # Legacy alias (backward compatibility)
 CODE_ANALYSIS_GLM_MODEL = GLM_CODER_MODEL
+
+# =============================================================================
+# Kimi K2.6 Thinking Mode 정책
+# =============================================================================
+# Kimi K2.6은 기본적으로 thinking=enabled. 느리고 비싸기 때문에 기본은 OFF로
+# 강제하고, 종합분석·최종 검토·최종 결과물 단계만 ON.
+#
+# 우선순위 (cached_llm.py:resolve_kimi_thinking 참조):
+#   1) env var LLM_KIMI_THINKING = "on" | "off"  (글로벌 kill-switch)
+#   2) Langfuse prompt config.thinking.type  (프롬프트별 override)
+#   3) THINKING_ENABLED_PROMPTS 집합에 포함되면 ON
+#   4) 기본 OFF
+#
+# Kimi 제약: thinking=ON → temperature 1.0 고정 / OFF → 0.6 고정. 다른 값은 400.
+# =============================================================================
+
+THINKING_ENABLED_PROMPTS: set[str] = {
+    # 종합분석 (5축 레이더 + 스킬 매칭)
+    "v2_generation_radar_analysis",
+    "v2_generation_skill_matching",
+    # 최종 의사결정 종합
+    "v2_generation_decision_summary",
+    "v2_generation_interviewer_tips",
+    # 질문 최종 검토 / revise
+    "quality_review_review",
+    "question_enhancement_revise_questions",
+    # 최종 결과물
+    "finalization_candidate_summary",
+    "finalization_interviewer_guide",
+    # 3-Stage 코드 분석 Stage 3 종합 (Stage 1 overview, Stage 2 per-file deep는 OFF 유지)
+    # 사용자 정책: "종합분석 띵킹" — 최종 synthesis 단계만 reasoning 활성화.
+    "code_synthesis_analysis",
+}
+
+# Langfuse config.thinking 형식이 잘못됐을 때 한 번만 경고하기 위한 dedup 세트.
+# 테스트에서는 매 테스트 시작 시 clear해야 한다.
+_WARNED_MALFORMED_THINKING: set[str] = set()
+
+
+def is_kimi_model(model: str | None) -> bool:
+    """Kimi (Moonshot) 모델 여부"""
+    return bool(model) and model.startswith("moonshot/")
+
+
+def resolve_kimi_thinking(
+    *,
+    prompt_name: str | None,
+    activity_name: str | None,
+    langfuse_config: dict | None,
+) -> bool:
+    """Kimi thinking 모드를 결정. True=enabled, False=disabled.
+
+    우선순위: env > Langfuse config > THINKING_ENABLED_PROMPTS > 기본 OFF.
+    """
+    # 1) env override
+    env = (settings.LLM_KIMI_THINKING or "auto").lower()
+    if env == "on":
+        return True
+    if env == "off":
+        return False
+
+    # 2) Langfuse config override
+    if langfuse_config:
+        thinking = langfuse_config.get("thinking")
+        if thinking is not None:
+            if isinstance(thinking, dict) and thinking.get("type") in ("enabled", "disabled"):
+                return thinking["type"] == "enabled"
+            # Malformed (e.g. {"thinking": True}, {"thinking": "enabled"},
+            # {"thinking": {"enabled": True}}) — 정책으로 fallthrough하되, 한 번만 경고.
+            warn_key = prompt_name or activity_name or "<unknown>"
+            if warn_key not in _WARNED_MALFORMED_THINKING:
+                _WARNED_MALFORMED_THINKING.add(warn_key)
+                logger.warning(
+                    "Langfuse config.thinking malformed for %s "
+                    "(expected {type: enabled|disabled}, got %r) — falling back to policy",
+                    warn_key,
+                    thinking,
+                )
+
+    # 3) 코드 정책 집합
+    key = prompt_name or activity_name
+    if key and key in THINKING_ENABLED_PROMPTS:
+        return True
+
+    # 4) 기본 OFF
+    return False
+
 
 ACTIVITY_MODEL_CONFIG: dict[str, str] = {
     # Phase 0: Input Enrichment
@@ -65,7 +157,7 @@ ACTIVITY_MODEL_CONFIG: dict[str, str] = {
     # Phase 2: Analysis - Kimi K2.5 (256K context, 멀티모달, 문서/코드 분석 강점)
     "analyze_documents": KIMI_CHAT_MODEL,
     "analyze_code": KIMI_CODER_MODEL,
-    "analyze_jd": GPT_41_MINI_MODEL,  # JD 분석: 저컨텍스트 구조화 추출, GPT-4.1 mini 최적
+    "analyze_jd": GPT_LUNA_MODEL,  # JD 구조화 추출: Luna, reasoning=none
 
     # Phase 2: HYBRID 3-Stage 코드 분석 (Kimi Coder 모델)
     "code_overview_analysis": KIMI_CODER_MODEL,      # Stage 1: Overview Agent
@@ -245,6 +337,10 @@ def get_llm_agent(
         kwargs["output_type"] = output_type
     if system_prompt:
         kwargs["system_prompt"] = system_prompt
+
+    if model_name == GPT_LUNA_MODEL:
+        # Preserve the non-reasoning extraction role and Chat Completions tool support.
+        kwargs["model_settings"] = {"openai_reasoning_effort": "none"}
 
     return Agent(**kwargs)
 

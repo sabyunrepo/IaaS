@@ -2,6 +2,7 @@
 backend/app/workflows/activities/finalization.py
 최종화 Activity — 면접 스크립트 조립 및 저장
 """
+import asyncio
 import json
 import logging
 from datetime import datetime, timezone
@@ -364,6 +365,7 @@ def _build_candidate(
     linkedin_profile: dict | None,
     analysis: dict,
     raw_input: dict,
+    output_language: str = "ko",
 ) -> dict:
     """LinkedIn 프로필 + 분석 데이터에서 Candidate 객체 생성"""
     candidate = {}
@@ -384,7 +386,8 @@ def _build_candidate(
         # 경력에서 경험 연수 추론
         experiences = linkedin_profile.get("experiences", [])
         if experiences:
-            candidate["experience"] = f"{len(experiences)}+ 포지션"
+            from app.services.i18n_labels import _t
+            candidate["experience"] = _t("positions_n", output_language, n=len(experiences))
 
     # JD 분석에서 역할 정보 추출
     jd_analysis = analysis.get("jd_analysis", {})
@@ -401,7 +404,8 @@ def _build_candidate(
         if not candidate.get("name") and profile.get("name"):
             candidate["name"] = profile["name"]
         if not candidate.get("experience") and profile.get("experience_years"):
-            candidate["experience"] = f"{profile['experience_years']}년"
+            from app.services.i18n_labels import _t
+            candidate["experience"] = _t("years_experience", output_language, n=profile['experience_years'])
 
     return candidate if candidate.get("name") else None
 
@@ -424,7 +428,7 @@ async def finalize_output(
     """
     from app.services.cached_llm import CachedLLMService
     from app.core.config import settings
-    from app.workflows.utils import run_llm_with_prompt_config_heartbeat
+    from app.workflows.utils import run_llm_with_prompt_config_heartbeat, gather_with_cancel
 
     llm = CachedLLMService()
     raw_input = enriched_input.get("raw_input", {})
@@ -449,7 +453,7 @@ async def finalize_output(
     if code_truncated:
         logger.warning(f"code_analysis truncated for summary: {len(code_json)} → {MAX_ANALYSIS_CHARS} chars")
 
-    summary_config = get_prompt_with_config(
+    summary_config = await asyncio.to_thread(get_prompt_with_config,
         "finalization.yaml", "candidate_summary",
         document_analysis=doc_json[:MAX_ANALYSIS_CHARS],
         code_analysis=code_json[:MAX_ANALYSIS_CHARS],
@@ -457,19 +461,21 @@ async def finalize_output(
         output_language=output_language,
     )
     # LLM 호출 중 주기적 heartbeat 전송 (타임아웃 방지)
-    candidate_summary = await run_llm_with_prompt_config_heartbeat(llm, summary_config, interval=30.0)
 
     # 3. 면접관 가이드
     activity.heartbeat("Generating interviewer guide...")
-    guide_config = get_prompt_with_config(
+    guide_config = await asyncio.to_thread(get_prompt_with_config,
         "finalization.yaml", "interviewer_guide",
-        experience_level=raw_input.get("experience_level", "미들"),
+        experience_level=raw_input.get("experience_level", "Mid"),
         total_questions=len(questions),
         categories=list(set(q.get("category", "") for q in questions)),
         output_language=output_language,
     )
     # LLM 호출 중 주기적 heartbeat 전송 (타임아웃 방지)
-    interviewer_guide = await run_llm_with_prompt_config_heartbeat(llm, guide_config, interval=30.0)
+    candidate_summary, interviewer_guide = await gather_with_cancel(
+        run_llm_with_prompt_config_heartbeat(llm, summary_config, interval=30.0),
+        run_llm_with_prompt_config_heartbeat(llm, guide_config, interval=30.0),
+    )
 
     # 4. Avatar 다운로드 → S3 저장 (CORS/만료 해결)
     job_id = enriched_input.get("raw_input", {}).get("job_id", "unknown")
@@ -512,12 +518,12 @@ async def finalize_output(
             "activity": linkedin_profile.get("activity", []),
             "profile_url": linkedin_profile.get("profile_url") or linkedin_profile.get("linkedin_url"),
         } if linkedin_profile else None,
-        "candidate": (lambda c: ({**c, "avatar_url": stored_avatar_url} if stored_avatar_url and c else c))(_build_candidate(linkedin_profile, analysis, raw_input)) if linkedin_profile or analysis else None,
+        "candidate": (lambda c: ({**c, "avatar_url": stored_avatar_url} if stored_avatar_url and c else c))(_build_candidate(linkedin_profile, analysis, raw_input, output_language)) if linkedin_profile or analysis else None,
         "metadata": {
             "total_questions": len(questions),
             "language": output_language,
             "terminology_count": 0,
-            "experience_level": raw_input.get("experience_level", "미들"),
+            "experience_level": raw_input.get("experience_level", "Mid"),
             "has_linkedin_data": bool(linkedin_profile),
             "has_code_analysis": bool(analysis.get("code_analysis")),
             "has_document_analysis": bool(analysis.get("document_analysis")),
